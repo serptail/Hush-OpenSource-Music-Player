@@ -16,8 +16,9 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * A small, silent, looping video player for a motion cover.
  *
- * Unlike [VideoSyncPlayer] it has no clock to follow: it just loops. It is capped at a size a cover can use and
- * buffers little, since the clip is a few seconds long and sits in a ~360 dp square.
+ * Unlike [VideoSyncPlayer] it has no clock to follow: it just loops. It is not capped in size and always takes the
+ * highest rendition the device can decode, since the clip can fill a full-bleed banner; it buffers only a few seconds,
+ * because the clip itself is only a few seconds long.
  */
 class LoopingCoverPlayer(
     context: Context,
@@ -38,7 +39,7 @@ class LoopingCoverPlayer(
                     trackSelectionParameters
                         .buildUpon()
                         .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
-                        .setMaxVideoSize(MAX_SIDE_PX, MAX_SIDE_PX)
+                        .setForceHighestSupportedBitrate(true)
                         .build()
             }
 
@@ -123,10 +124,9 @@ class LoopingCoverPlayer(
 
     private companion object {
         const val TAG = "GamutMotionCover"
-        const val MAX_SIDE_PX = 1080
-        const val MIN_BUFFER_MS = 2_000
-        const val MAX_BUFFER_MS = 6_000
-        const val PLAYBACK_BUFFER_MS = 1_000
-        const val REBUFFER_MS = 1_500
+        const val MIN_BUFFER_MS = 4_000
+        const val MAX_BUFFER_MS = 12_000
+        const val PLAYBACK_BUFFER_MS = 1_500
+        const val REBUFFER_MS = 2_000
     }
 }

@@ -7,9 +7,14 @@ package com.gamut.core.model
  * until the first frame is up.
  */
 data class MotionCover(
-    /** An HLS (or MP4) playlist URL for a square loop. */
+    /** An HLS (or MP4) playlist URL for the square loop (the tall one when the release has no square). */
     val videoUrl: String,
-)
+    /** The tall (3:4) loop, when the release has one; the full-bleed banners crop it far less than a square. */
+    val tallUrl: String? = null,
+) {
+    /** The loop that suits the frame: the tall one for a banner, the square one for a sleeve. */
+    fun urlFor(preferTall: Boolean): String = if (preferTall) tallUrl ?: videoUrl else videoUrl
+}
 
 /** Finds the motion cover for a track's release, or null when the release has none (or the feature is off). */
 fun interface MotionCoverProvider {

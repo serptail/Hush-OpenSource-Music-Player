@@ -78,9 +78,14 @@ internal fun MotionCoverLayer(
     playing: Boolean,
     onFailed: () -> Unit,
     modifier: Modifier = Modifier,
+    /** True in a tall frame (a full-bleed banner): the tall loop is used when the release has one. */
+    preferTall: Boolean = false,
+    /** Where a clip taller than the frame is cropped: 0 keeps the top, 0.5 the middle, 1 the bottom. */
+    verticalBias: Float = 0.5f,
 ) {
     val context = LocalContext.current
-    val player = remember(cover.videoUrl) { LoopingCoverPlayer(context) }
+    val url = cover.urlFor(preferTall)
+    val player = remember(url) { LoopingCoverPlayer(context) }
     DisposableEffect(player) { onDispose { player.release() } }
 
     val foreground = rememberMotionForeground()
@@ -90,7 +95,7 @@ internal fun MotionCoverLayer(
     val aspect by player.videoAspect.collectAsState()
     val reportFailed by rememberUpdatedState(onFailed)
 
-    LaunchedEffect(player) { player.load(cover.videoUrl) }
+    LaunchedEffect(player) { player.load(url) }
     LaunchedEffect(player, playing, foreground) { player.setPlaying(playing && foreground) }
     LaunchedEffect(failed) { if (failed) reportFailed() }
     LaunchedEffect(player) {
@@ -126,7 +131,7 @@ internal fun MotionCoverLayer(
                     val w = coverWidth.roundToInt().coerceAtLeast(1)
                     val h = (coverWidth / aspect).roundToInt().coerceAtLeast(1)
                     val placeable = measurable.measure(Constraints.fixed(w, h))
-                    layout(width, height) { placeable.place((width - w) / 2, (height - h) / 2) }
+                    layout(width, height) { placeable.place((width - w) / 2, ((height - h) * verticalBias).roundToInt()) }
                 },
         )
     }

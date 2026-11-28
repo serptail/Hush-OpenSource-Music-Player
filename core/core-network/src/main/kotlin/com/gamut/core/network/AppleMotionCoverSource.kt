@@ -120,13 +120,13 @@ class AppleMotionCoverSource
                         )
                     val albumId =
                         songs.firstOrNull { songMatches(track, it) }?.albumId ?: return null
-                    return fetchAlbum(storefront, albumId)?.motionUrl?.let(::MotionCover)
+                    return fetchAlbum(storefront, albumId)?.toMotionCover()
                 }
 
             val best = albums.firstOrNull { albumMatches(album, track.artist, it) } ?: return null
-            best.motionUrl?.let { return MotionCover(it) }
+            best.toMotionCover()?.let { return it }
             // The search response doesn't always carry the video; the album endpoint does.
-            return fetchAlbum(storefront, best.id)?.motionUrl?.let(::MotionCover)
+            return fetchAlbum(storefront, best.id)?.toMotionCover()
         }
 
         private suspend fun fetchAlbum(

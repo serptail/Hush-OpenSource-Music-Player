@@ -532,6 +532,7 @@ fun PlayerScreen(
             if (coverStyle) {
                 StyledPlayerLayer(
                     style = LocalAppearance.current.playerStyle,
+                    motion = motionCover,
                     track = track,
                     rawArt = rawArt,
                     blurArt = artUrl,

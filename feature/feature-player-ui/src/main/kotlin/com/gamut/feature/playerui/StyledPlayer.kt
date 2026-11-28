@@ -66,8 +66,10 @@ import com.gamut.core.designsystem.dockArtHide
 import com.gamut.core.designsystem.dockArtReport
 import com.gamut.core.designsystem.squareArtUrl
 import com.gamut.core.designsystem.thumbnailBorder
+import com.gamut.core.model.MotionCover
 import com.gamut.core.model.Track
 import com.gamut.feature.playerui.components.DepthIcon
+import com.gamut.feature.playerui.components.MotionCoverLayer
 import com.gamut.feature.playerui.components.PlayerSpinner
 import com.gamut.feature.playerui.components.TimeRow
 import com.gamut.feature.playerui.components.VolumeHud
@@ -148,6 +150,8 @@ internal fun StyledPlayerLayer(
     coverFocus: FocusRequester,
     extras: @Composable () -> Unit,
     highlight: Color,
+    /** The release's looping video; plays in the banner over the still. Null keeps the still. */
+    motion: MotionCover? = null,
 ) {
     if (style == PlayerStyle.Immersive) {
         ImmersivePlayerLayer(
@@ -193,6 +197,7 @@ internal fun StyledPlayerLayer(
             volumeHud = volumeHud,
             coverFocus = coverFocus,
             extras = extras,
+            motion = motion,
         )
         return
     }
@@ -265,6 +270,8 @@ internal fun StyledPlayerLayer(
         if (cover) {
             CoverBanner(
                 url = rawArt,
+                motion = motion,
+                playing = isPlaying && active,
                 height = bannerHeight,
                 fade = coverFade,
                 dockEnabled = !lyricsOpen,
@@ -518,12 +525,15 @@ private fun coverBannerModel(url: String?): String? =
 @Composable
 private fun CoverBanner(
     url: String?,
+    motion: MotionCover?,
+    playing: Boolean,
     height: Dp,
     fade: Dp,
     modifier: Modifier = Modifier,
     dockEnabled: Boolean = true,
 ) {
     val model = remember(url) { coverBannerModel(url) }
+    var motionFailed by remember(motion?.videoUrl) { mutableStateOf(false) }
     val curve =
         remember {
             Array(FADE_CURVE_STOPS + 1) { i ->
@@ -558,6 +568,16 @@ private fun CoverBanner(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
+            // Over the still (which stays as the loading picture and the fallback), under the top scrim.
+            if (motion != null && !motionFailed) {
+                MotionCoverLayer(
+                    cover = motion,
+                    playing = playing,
+                    onFailed = { motionFailed = true },
+                    modifier = Modifier.fillMaxSize(),
+                    preferTall = true,
+                )
+            }
             Box(
                 Modifier
                     .fillMaxWidth()

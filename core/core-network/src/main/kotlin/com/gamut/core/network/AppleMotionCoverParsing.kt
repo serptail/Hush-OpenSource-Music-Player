@@ -1,5 +1,6 @@
 package com.gamut.core.network
 
+import com.gamut.core.model.MotionCover
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -46,14 +47,28 @@ private const val TOKEN_MARGIN_SECONDS = 300L
 private val VideoKeyOrder =
     listOf("motionDetailSquare", "motionSquareVideo1x1", "motionDetailTall", "motionTallVideo3x4")
 
+private val TallKeyOrder = listOf("motionDetailTall", "motionTallVideo3x4")
+
+private fun JsonElement.motionUrl(): String? =
+    (this as? JsonObject)?.let { o ->
+        listOf("video", "videoUrl", "hlsUrl", "url").firstNotNullOfOrNull { o[it]?.jsonPrimitive?.contentOrNull }
+    }?.takeIf { it.startsWith("https://") }
+
+/** The tall (3:4) loop's playlist URL out of an `editorialVideo` object, or null if it carries none. */
+internal fun pickTallMotionUrl(editorialVideo: JsonObject?): String? {
+    if (editorialVideo == null) return null
+    TallKeyOrder.firstNotNullOfOrNull { editorialVideo[it]?.motionUrl() }?.let { return it }
+    return editorialVideo.entries
+        .firstOrNull { (key, _) -> key.contains("tall", ignoreCase = true) }
+        ?.value
+        ?.motionUrl()
+}
+
 /** The loop's playlist URL out of an `editorialVideo` object, or null if it carries none. */
 internal fun pickMotionUrl(editorialVideo: JsonObject?): String? {
     if (editorialVideo == null) return null
 
-    fun JsonElement.url(): String? =
-        (this as? JsonObject)?.let { o ->
-            listOf("video", "videoUrl", "hlsUrl", "url").firstNotNullOfOrNull { o[it]?.jsonPrimitive?.contentOrNull }
-        }?.takeIf { it.startsWith("https://") }
+    fun JsonElement.url(): String? = motionUrl()
 
     VideoKeyOrder.firstNotNullOfOrNull { editorialVideo[it]?.url() }?.let { return it }
     // Apple renames these now and then; any other square rendition is still better than nothing.
@@ -69,7 +84,11 @@ internal data class AmpAlbum(
     val name: String,
     val artist: String,
     val motionUrl: String?,
-)
+    val tallUrl: String? = null,
+) {
+    /** Both loops for the player, or null when the album ships none. */
+    fun toMotionCover(): MotionCover? = motionUrl?.let { MotionCover(videoUrl = it, tallUrl = tallUrl) }
+}
 
 internal fun parseAlbums(root: JsonElement?): List<AmpAlbum> {
     val data = (root as? JsonObject)?.get("data") as? JsonArray ?: return emptyList()
@@ -127,5 +146,6 @@ private fun JsonElement.toAlbum(): AmpAlbum? {
         name = attrs["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
         artist = attrs["artistName"]?.jsonPrimitive?.contentOrNull.orEmpty(),
         motionUrl = pickMotionUrl(attrs["editorialVideo"] as? JsonObject),
+        tallUrl = pickTallMotionUrl(attrs["editorialVideo"] as? JsonObject),
     )
 }
