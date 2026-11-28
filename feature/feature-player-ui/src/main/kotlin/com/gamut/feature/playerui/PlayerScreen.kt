@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -470,7 +469,7 @@ fun PlayerScreen(
     // Classic owns its cover tap (play / pause), so it handles the double tap inside the cover itself.
     val fullBleedStyle = LocalAppearance.current.playerStyle.let { it == PlayerStyle.Cover || it == PlayerStyle.Immersive }
     val classicPlayer = !meshStyle && !(fullBleedStyle && !videoMode)
-    val topBarPx = with(LocalDensity.current) { WindowInsets.statusBarsIgnoringVisibility.getTop(this) + 64.dp.toPx() }
+    val topBarPx = with(LocalDensity.current) { WindowInsets.playerStatusBars.getTop(this) + 64.dp.toPx() }
     val meshSeam = remember { MeshSeam() }
     val meshSeamLift = animateFloatAsState(if (lyricsPanelOpen) 0f else 1f, tween(400), label = "mesh-seam-lift")
 
@@ -798,7 +797,7 @@ fun PlayerScreen(
                     }
                 }
 
-                Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)) {
+                Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.playerStatusBars)) {
                     FocusLive(!lyricsPanelOpen) {
                         PlayerTopBar(
                             leave,

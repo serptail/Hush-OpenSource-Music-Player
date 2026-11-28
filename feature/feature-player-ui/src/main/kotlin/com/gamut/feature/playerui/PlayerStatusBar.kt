@@ -6,12 +6,25 @@ import android.content.ContextWrapper
 import android.os.Build
 import android.view.ViewTreeObserver
 import android.view.WindowManager
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+
+/**
+ * The status bar's insets as if it were showing. The player hides the bar, and plain `statusBars`
+ * drops to zero then, which would slide the whole layout up under the cutout. This keeps the layout
+ * where it was. The one opt-in for the experimental API lives here so no caller needs one.
+ */
+internal val WindowInsets.Companion.playerStatusBars: WindowInsets
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    get() = WindowInsets.statusBarsIgnoringVisibility
 
 /**
  * Removes the status bar (clock, notification icons, battery) while [hidden], the way Sekai's
