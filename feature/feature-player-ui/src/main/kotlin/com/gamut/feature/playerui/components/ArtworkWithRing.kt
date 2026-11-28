@@ -69,6 +69,7 @@ import com.gamut.core.designsystem.dockArtHide
 import com.gamut.core.designsystem.dockArtReport
 import com.gamut.core.designsystem.focusRing
 import com.gamut.core.designsystem.thumbnailBorder
+import com.gamut.core.model.MotionCover
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -110,6 +111,8 @@ internal fun ArtworkWithRing(
     seekStep: Float = 0.04f,
     dockEnabled: Boolean = true,
     onDoubleTapSeek: ((Int) -> Unit)? = null,
+    /** The release's looping video; drawn over the still sleeve once it is playing. Null keeps the still. */
+    motion: MotionCover? = null,
 ) {
     val live = LocalFocusLive.current
     val shapedWaveform = remember(waveform) { shapeWaveform(waveform) }
@@ -151,6 +154,7 @@ internal fun ArtworkWithRing(
     // nothing, so its shadow and border don't show through the empty loading box as a faint square.
     var artDrawn by remember(shownUrl) { mutableStateOf(false) }
     val frameVisible = artDrawn || shownUrl == null || isThumb
+    var motionFailed by remember(motion?.videoUrl) { mutableStateOf(false) }
     val targetAspect = if (enabled && isThumb) (loadedAspect ?: (16f / 9f)).coerceIn(1f, 2f) else 1f
     val aspect by animateFloatAsState(targetAspect, tween(250), label = "cover-aspect")
 
@@ -233,6 +237,15 @@ internal fun ArtworkWithRing(
                             },
                         )
                     }
+                }
+                // Over the still (which stays underneath as the loading picture and the fallback), under the play icon.
+                if (enabled && !isThumb && motion != null && !motionFailed) {
+                    MotionCoverLayer(
+                        cover = motion,
+                        playing = isPlaying,
+                        onFailed = { motionFailed = true },
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
                 if (enabled) {
                     Box(

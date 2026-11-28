@@ -101,6 +101,7 @@ import com.gamut.core.designsystem.adaptiveGutter
 import com.gamut.core.designsystem.isWideLayout
 import com.gamut.core.designsystem.rememberArtistTap
 import com.gamut.core.designsystem.splitArtists
+import com.gamut.core.model.MotionCoverProvider
 import com.gamut.core.model.PlaybackState
 import com.gamut.core.model.Track
 import com.gamut.core.player.AudioPipelineInfo
@@ -127,6 +128,7 @@ import com.gamut.feature.playerui.components.rememberIsTelevision
 import com.gamut.feature.playerui.components.rememberCoverAccent
 import com.gamut.feature.playerui.components.rememberCoverSubAccent
 import com.gamut.feature.playerui.components.rememberCoverTint
+import com.gamut.feature.playerui.components.rememberMotionCover
 import com.gamut.feature.playerui.components.rememberWaveform
 import com.gamut.feature.playerui.components.swipeVolumeGesture
 import com.gamut.feature.playerui.components.tapTarget
@@ -186,6 +188,8 @@ fun PlayerScreen(
     onGoToArtist: (Track) -> Unit = {},
     active: Boolean = true,
     videoProvider: VideoStreamProvider? = null,
+    /** Null keeps the still cover everywhere; otherwise the cover plays the release's looping video when it has one. */
+    motionCoverProvider: MotionCoverProvider? = null,
     /** Null hides the Download row in the options sheet. */
     onDownload: ((Track) -> Unit)? = null,
     /** Maps a track to the row's status text: "Downloaded", "Downloading\u2026" or null when it can be started. */
@@ -401,6 +405,7 @@ fun PlayerScreen(
     }
 
     val rawArt = track?.albumArtUrl
+    val motionCover by rememberMotionCover(track, motionCoverProvider, active)
     val artUrl = remember(rawArt) { backdropArtUrl(rawArt) }
     val accent = rememberCoverAccent(artUrl)
     val lyricHighlight = rememberCoverSubAccent(artUrl, fallback = accent)
@@ -692,6 +697,7 @@ fun PlayerScreen(
                                             .widthIn(max = minOf(coverMax, MeshSleeveMaxWidth))
                                             .then(meshSeam.onSleeve),
                                     dockEnabled = !lyricsPanelOpen,
+                                    motion = motionCover,
                                 )
                             }
                             Spacer(Modifier.height(28.dp))
@@ -766,6 +772,7 @@ fun PlayerScreen(
                                     dockEnabled = !lyricsPanelOpen,
                                     // Without the double tap the cover's single tap plays / pauses at once.
                                     onDoubleTapSeek = if (videoMode || !gesturesOn) null else coverDoubleTap,
+                                    motion = motionCover,
                                 )
                             }
                             DepthIcon(

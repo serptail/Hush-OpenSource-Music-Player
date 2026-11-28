@@ -125,6 +125,7 @@ import com.gamut.core.designsystem.rememberNotifier
 import com.gamut.core.designsystem.squareArtUrl
 import com.gamut.core.model.PlaybackState
 import com.gamut.core.model.Track
+import com.gamut.core.network.AppleMotionCoverSource
 import com.gamut.core.player.MusicPlayer
 import com.gamut.feature.library.CreatePlaylistScreen
 import com.gamut.feature.library.EmptyStateArtistCovers
@@ -217,6 +218,8 @@ class MainActivity : FragmentActivity() {
 
     @Inject lateinit var videoStreams: VideoStreamRepository
 
+    @Inject lateinit var motionCovers: AppleMotionCoverSource
+
     @Inject lateinit var downloadIndex: DownloadIndex
 
     @Inject lateinit var downloadManager: TrackDownloadManager
@@ -307,6 +310,7 @@ class MainActivity : FragmentActivity() {
                                 telemetry,
                                 discoverRepository,
                                 videoStreams,
+                                motionCovers,
                                 incomingAudio,
                                 onIncomingHandled = { incomingAudio.value = null },
                             )
@@ -331,6 +335,7 @@ private fun GamutApp(
     telemetry: TelemetryCollector,
     discoverRepository: DiscoverRepository,
     videoStreams: VideoStreamRepository,
+    motionCovers: AppleMotionCoverSource,
     incomingAudio: kotlinx.coroutines.flow.StateFlow<IncomingAudio?>,
     onIncomingHandled: () -> Unit,
 ) {
@@ -1177,6 +1182,7 @@ private fun GamutApp(
                                         nav.navigate("artist-name/${Uri.encode(t.artist)}")
                                     },
                                     videoProvider = videoStreams,
+                                    motionCoverProvider = motionCovers,
                                     onDownload = { t ->
                                         if (t.isrc in downloaded) {
                                             notifier.info("Already downloaded")
