@@ -43,6 +43,7 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -173,14 +174,25 @@ internal fun rememberCoverTint(url: String?): CoverTint {
     return CoverTint(top, bottom)
 }
 
+private const val TintHueBins = 36
+private const val TintHueReach = 30f
+
+/**
+ * The tint of a cover: its dominant hue, not an average of all of them. Averaging hues as angles cancels opposite
+ * colours out (a blue cover with gold and a red accent lands on purple, a colour the cover does not contain), so
+ * instead the saturated pixels vote into a histogram of hues, the heaviest neighbourhood of bins wins, and only the
+ * pixels near that hue decide the final hue and saturation.
+ */
 private fun tintFromBitmap(bitmap: Bitmap): CoverTint {
     val size = 32
     val sample = Bitmap.createScaledBitmap(bitmap, size, size, true)
     val hsv = FloatArray(3)
-    var weight = 0f
-    var hx = 0f
-    var hy = 0f
-    var sat = 0f
+    val hues = FloatArray(size * size)
+    val weights = FloatArray(size * size)
+    val sats = FloatArray(size * size)
+    val bins = FloatArray(TintHueBins)
+    var count = 0
+    var total = 0f
     for (x in 0 until size) {
         for (y in 0 until size) {
             android.graphics.Color.colorToHSV(sample[x, y], hsv)
@@ -188,14 +200,42 @@ private fun tintFromBitmap(bitmap: Bitmap): CoverTint {
             val v = hsv[2]
             if (v < 0.15f || s < 0.15f) continue
             val w = s * s * v
-            val rad = Math.toRadians(hsv[0].toDouble())
-            hx += (cos(rad) * w).toFloat()
-            hy += (sin(rad) * w).toFloat()
-            sat += s * w
-            weight += w
+            hues[count] = hsv[0]
+            weights[count] = w
+            sats[count] = s
+            count++
+            total += w
+            bins[(hsv[0] / (360f / TintHueBins)).toInt().coerceIn(0, TintHueBins - 1)] += w
         }
     }
-    if (weight < 20f) return CoverTint.Neutral
+    if (total < 20f) return CoverTint.Neutral
+
+    // The heaviest bin together with its two neighbours, so a hue that straddles a bin edge still counts whole.
+    var best = 0
+    var bestWeight = -1f
+    for (b in 0 until TintHueBins) {
+        val near = bins[(b + TintHueBins - 1) % TintHueBins] + bins[b] + bins[(b + 1) % TintHueBins]
+        if (near > bestWeight) {
+            bestWeight = near
+            best = b
+        }
+    }
+    val centre = (best + 0.5f) * (360f / TintHueBins)
+
+    var weight = 0f
+    var hx = 0f
+    var hy = 0f
+    var sat = 0f
+    for (i in 0 until count) {
+        val apart = abs(((hues[i] - centre + 540f) % 360f) - 180f)
+        if (apart > TintHueReach) continue
+        val rad = Math.toRadians(hues[i].toDouble())
+        hx += (cos(rad) * weights[i]).toFloat()
+        hy += (sin(rad) * weights[i]).toFloat()
+        sat += sats[i] * weights[i]
+        weight += weights[i]
+    }
+    if (weight <= 0f) return CoverTint.Neutral
     var hue = Math.toDegrees(atan2(hy.toDouble(), hx.toDouble())).toFloat()
     if (hue < 0f) hue += 360f
     val s = (sat / weight).coerceIn(0.35f, 0.8f)

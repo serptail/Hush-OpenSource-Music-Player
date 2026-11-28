@@ -303,6 +303,7 @@ internal fun StyledPlayerLayer(
                                     videoSupported = videoSupported,
                                     videoOn = videoOn,
                                     onToggleVideo = onToggleVideo,
+                                    toggleBelow = true,
                                 )
                             }
                             Spacer(Modifier.height(12.dp))
@@ -336,6 +337,7 @@ internal fun StyledPlayerLayer(
                                         videoSupported = videoSupported,
                                         videoOn = videoOn,
                                         onToggleVideo = onToggleVideo,
+                                        toggleBelow = true,
                                     )
                                 }
                             }

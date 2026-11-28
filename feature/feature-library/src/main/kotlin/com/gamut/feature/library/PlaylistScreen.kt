@@ -492,6 +492,17 @@ fun PlaylistScreen(
                     }
                 }
 
+            // One thread line per unfolded album, drawn over the whole list in one go (see albumThreads).
+            val threads = albumThreads(if (searching) emptyList() else groupedEntries, folds, nowPlayingIsrc, accent)
+            val threadX = if (vinyl) VinylRailX else if (immersive) ImmersiveRailX else ClassicRailX
+            val threadFromY =
+                if (vinyl) {
+                    6.dp + VinylCover + 3.dp
+                } else if (immersive) {
+                    8.dp + ImmersiveCover + 4.dp
+                } else {
+                    8.dp + ClassicCover + 4.dp
+                }
             val listBody: LazyListScope.(Boolean) -> Unit = { showHeader ->
                 if (showHeader && !searching) {
                     item(key = "header") { headerSlot() }
@@ -559,11 +570,19 @@ fun PlaylistScreen(
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     Column(Modifier.weight(0.4f).fillMaxHeight().verticalScroll(rememberScrollState())) { headerSlot() }
                     Column(Modifier.weight(0.6f).fillMaxHeight()) {
-                        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp)) { listBody(false) }
+                        LazyColumn(
+                            Modifier.weight(1f).fillMaxWidth().albumThreads(listState, threads, threadX, threadFromY),
+                            state = listState,
+                            contentPadding = PaddingValues(bottom = 24.dp),
+                        ) { listBody(false) }
                     }
                 }
             } else if (settled) {
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) { listBody(true) }
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth().albumThreads(listState, threads, threadX, threadFromY),
+                    state = listState,
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                ) { listBody(true) }
             } else {
                 Spacer(Modifier.weight(1f))
             }
@@ -603,8 +622,15 @@ fun PlaylistScreen(
                 canMoveUp = canMoveAlbum(rows, menuAlbum.id, -1),
                 canMoveDown = canMoveAlbum(rows, menuAlbum.id, 1),
                 showMove = !searching && playlist != null,
+                pendingDownloads = menuAlbum.tracks.count { !it.isLocal && downloadStates[it.isrc] != DownloadState.Done },
                 onPlay = { onPlay(menuAlbum.tracks) },
                 onShuffle = { onShuffle(menuAlbum.tracks) },
+                onDownload = {
+                    downloads.download(
+                        menuAlbum.tracks.filter { !it.isLocal && downloadStates[it.isrc] != DownloadState.Done },
+                        label = menuAlbum.title,
+                    )
+                },
                 onMoveUp = { viewModel.moveAlbum(menuAlbum.id, -1) },
                 onMoveDown = { viewModel.moveAlbum(menuAlbum.id, 1) },
                 onUngroup = { viewModel.ungroupAlbum(menuAlbum.id) },
@@ -1883,12 +1909,7 @@ private fun ClassicAlbumHeader(
     onLongClick: () -> Unit,
     onMore: () -> Unit,
 ) {
-    val rail = railColor(accent, holdsPlaying)
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .then(if (expanded) Modifier.albumRailHeader(ClassicRailX, fromY = 8.dp + ClassicCover + 4.dp, color = rail) else Modifier),
-    ) {
+    Box(Modifier.fillMaxWidth()) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -1921,7 +1942,7 @@ private fun ClassicAlbumChild(
     lastInAlbum: Boolean,
     actions: SongActions,
 ) {
-    Box(Modifier.fillMaxWidth().albumRailChild(ClassicRailX, lastInAlbum, railColor(accent, holdsPlaying))) {
+    Box(Modifier.fillMaxWidth()) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -1980,18 +2001,7 @@ private fun VinylAlbumHeader(
         animationSpec = tween(140),
         label = "table-album-fill",
     )
-    val rail = railColor(accent, holdsPlaying)
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .then(
-                if (expanded) {
-                    Modifier.albumRailHeader(VinylRailX, fromY = 6.dp + VinylCover + 3.dp, color = rail, over = true)
-                } else {
-                    Modifier
-                },
-            ),
-    ) {
+    Box(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = TableInset)) {
             Row(
                 Modifier
@@ -2047,7 +2057,7 @@ private fun VinylAlbumChild(
         animationSpec = tween(140),
         label = "table-album-child-fill",
     )
-    Box(Modifier.fillMaxWidth().albumRailChild(VinylRailX, lastInAlbum, railColor(accent, holdsPlaying), over = true)) {
+    Box(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = TableInset)) {
             Row(
                 Modifier
@@ -2092,12 +2102,7 @@ private fun ImmersiveAlbumHeader(
     onLongClick: () -> Unit,
     onMore: () -> Unit,
 ) {
-    val rail = railColor(accent, holdsPlaying)
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .then(if (expanded) Modifier.albumRailHeader(ImmersiveRailX, fromY = 8.dp + ImmersiveCover + 4.dp, color = rail) else Modifier),
-    ) {
+    Box(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth()) {
             Row(
                 Modifier
@@ -2137,7 +2142,7 @@ private fun ImmersiveAlbumChild(
     last: Boolean,
     actions: SongActions,
 ) {
-    Box(Modifier.fillMaxWidth().albumRailChild(ImmersiveRailX, lastInAlbum, railColor(accent, holdsPlaying))) {
+    Box(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth()) {
             Row(
                 Modifier

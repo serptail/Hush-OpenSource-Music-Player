@@ -236,6 +236,7 @@ class SearchRepositoryImpl
                             SearchRanking.viewsPopularity(candidate.viewCount),
                             i,
                             Provider.YOUTUBE,
+                            catalogArt = candidate.catalogCover(),
                             // Catalogue audio and Topic channels are real song entries; other uploads
                             // (reuploads, lyric videos) stay below them.
                             penalty =
@@ -251,6 +252,9 @@ class SearchRepositoryImpl
             // the best position and popularity any of them gave it, and a cross-provider agreement bonus.
             return SearchRanking.rank(query, ResultMerger.merge(items, preferSingleArt = preferSingle))
         }
+
+        /** The square cover of a YouTube Music catalogue song; null for plain uploads, whose thumbnail is a wide video frame. */
+        private fun YoutubeCandidate.catalogCover(): String? = thumbnailUrl?.takeIf { isMusicCatalog && it.isNotBlank() }
 
         private fun YoutubeCandidate.toYoutubeOnlyTrack(): Track {
             val artist = channelName.removeSuffix(" - Topic")

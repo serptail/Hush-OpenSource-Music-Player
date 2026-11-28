@@ -15,6 +15,8 @@ internal data class Sourced(
     val boost: Double = 0.0,
     /** The release this hit came from is a single (Apple names those "... - Single"; Deezer says so). */
     val isSingle: Boolean = false,
+    /** A square YouTube Music catalogue cover for this hit; null for Apple, Deezer and plain video uploads. */
+    val catalogArt: String? = null,
 )
 
 /**
@@ -36,12 +38,16 @@ internal object ResultMerger {
     ) {
         /** The cover of the first single this recording was found on, when one was. */
         var singleArt: String? = null
+
+        /** The square cover YouTube Music shows for this recording, when it returned one. */
+        var youtubeArt: String? = null
     }
 
     /**
-     * With [preferSingleArt], a recording that appears on a single as well as on an album (or a deluxe) takes the
-     * single's cover instead of whichever release happened to come first. Only the picture changes: the title, album
-     * name and ranking stay as they were.
+     * With [preferSingleArt], a recording takes the cover YouTube Music shows for it, which is the single's cover when
+     * the song has one. When YouTube Music did not return the song, a single found on Apple or Deezer is used, and
+     * otherwise the first release's cover stays. Only the picture changes: the title, album name and ranking stay as
+     * they were.
      */
     fun merge(
         items: List<Sourced>,
@@ -54,8 +60,11 @@ internal object ResultMerger {
             val hit = clusters.firstOrNull { TrackIdentity.sameRecording(it.print, print) }
             val cluster =
                 hit ?: Cluster(track, print, item.popularity, item.position, item.penalty, item.boost, mutableSetOf(item.provider))
-            if (preferSingleArt && item.isSingle && cluster.singleArt == null && !track.albumArtUrl.isNullOrBlank()) {
-                cluster.singleArt = track.albumArtUrl
+            if (preferSingleArt) {
+                if (cluster.youtubeArt == null && !item.catalogArt.isNullOrBlank()) cluster.youtubeArt = item.catalogArt
+                if (item.isSingle && cluster.singleArt == null && !track.albumArtUrl.isNullOrBlank()) {
+                    cluster.singleArt = track.albumArtUrl
+                }
             }
             if (hit == null) {
                 clusters += cluster
@@ -76,7 +85,7 @@ internal object ResultMerger {
             }
         }
         return clusters.map {
-            val shown = it.singleArt?.let { art -> it.track.copy(albumArtUrl = art) } ?: it.track
+            val shown = (it.youtubeArt ?: it.singleArt)?.let { art -> it.track.copy(albumArtUrl = art) } ?: it.track
             Candidate(shown, it.popularity, it.position, it.penalty, it.boost, it.providers.size)
         }
     }

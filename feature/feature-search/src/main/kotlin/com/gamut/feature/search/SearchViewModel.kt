@@ -59,6 +59,7 @@ class SearchViewModel
         private val discoverRepository: DiscoverRepository,
         private val suggestionEngine: SuggestionEngine,
         private val previewPlayer: PreviewPlayer,
+        private val coverArt: CoverArtPreferences,
     ) : ViewModel() {
         private val query = MutableStateFlow("")
         private val _state = MutableStateFlow(SearchUiState())
@@ -277,8 +278,9 @@ class SearchViewModel
         init {
             loadDiscover()
             viewModelScope.launch {
-                query
-                    .debounce(250)
+                // Flipping "Prefer single covers" re-runs the current search; the repository caches per setting, so
+                // the new covers come back at once when that search was already made with the new value.
+                combine(query.debounce(250), coverArt.preferSingleCovers) { value, _ -> value }
                     .flatMapLatest { value ->
                         if (value.trim().length < MIN_QUERY_LENGTH) {
                             flowOf(SearchResult(emptyList(), true) to false)

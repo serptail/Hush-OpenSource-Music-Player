@@ -67,12 +67,16 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -124,6 +128,7 @@ import com.gamut.core.model.GroupedTrack
 import com.gamut.core.model.Track
 import com.gamut.feature.resolver.DownloadState
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
@@ -384,8 +389,15 @@ fun FavoritesScreen(
                 canMoveUp = canMoveAlbum(rows, menuAlbum.id, -1),
                 canMoveDown = canMoveAlbum(rows, menuAlbum.id, 1),
                 showMove = true,
+                pendingDownloads = menuAlbum.tracks.count { !it.isLocal && downloadStates[it.isrc] != DownloadState.Done },
                 onPlay = { onTrackSelected(menuAlbum.tracks.first(), menuAlbum.tracks) },
                 onShuffle = { onShuffle(menuAlbum.tracks) },
+                onDownload = {
+                    downloads.download(
+                        menuAlbum.tracks.filter { !it.isLocal && downloadStates[it.isrc] != DownloadState.Done },
+                        label = menuAlbum.title,
+                    )
+                },
                 onMoveUp = { reorderAlbum(rows, menuAlbum.id, -1)?.let(onReorder) },
                 onMoveDown = { reorderAlbum(rows, menuAlbum.id, 1)?.let(onReorder) },
                 onUngroup = { onUngroupAlbum(menuAlbum.id) },
@@ -515,9 +527,11 @@ private fun FavoritesList(
         if (settled && live && remoteInput) runCatching { firstRowFocus.requestFocus() }
     }
 
+    // One thread line per unfolded album, drawn over the list in one go (see albumThreads).
+    val threads = albumThreads(entries, folds, nowPlayingIsrc, accent)
     LazyColumn(
         state = listState,
-        modifier = modifier,
+        modifier = modifier.albumThreads(listState, threads, PageInset + FavoriteRailX, 10.dp + RowCover + 4.dp),
         contentPadding = PaddingValues(bottom = 28.dp),
     ) {
         item(key = "hero") {
@@ -908,8 +922,7 @@ private fun FavoriteRow(
 
 /**
  * The frame shared by the rows of an album group in the Grouped style: the same filled block, hairlines, press scale
- * and focus ring as [FavoriteRow]. [rail] is the thread line, drawn on top of the fill and outside the press scale so
- * it stays put while a row is pressed.
+ * and focus ring as [FavoriteRow]. The thread line is not drawn here: the list draws it once over all of its rows.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -919,7 +932,6 @@ private fun FavoriteBlockRow(
     lit: Boolean,
     accent: Color,
     focusRequester: FocusRequester?,
-    rail: Modifier,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
@@ -934,7 +946,7 @@ private fun FavoriteBlockRow(
         tween(GamutMotion.CONTENT_MS),
         label = "rowFill",
     )
-    Box(Modifier.fillMaxWidth().padding(horizontal = PageInset).then(rail)) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = PageInset)) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -978,19 +990,12 @@ private fun FavoriteAlbumHeader(
     onLongClick: () -> Unit,
     onMore: () -> Unit,
 ) {
-    val rail =
-        if (expanded) {
-            Modifier.albumRailHeader(FavoriteRailX, fromY = 10.dp + RowCover + 4.dp, color = railColor(accent, holdsPlaying), over = true)
-        } else {
-            Modifier
-        }
     FavoriteBlockRow(
         first = first,
         last = last,
         lit = holdsPlaying && !expanded,
         accent = accent,
         focusRequester = focusRequester,
-        rail = rail,
         onClick = onToggle,
         onLongClick = onLongClick,
     ) {
@@ -1032,7 +1037,6 @@ private fun FavoriteAlbumChild(
     onArtist: (String) -> Unit,
 ) {
     val downloading = downloadState != null && downloadState != DownloadState.Done && downloadState !is DownloadState.Failed
-    val rail = Modifier.albumRailChild(FavoriteRailX, lastInAlbum, railColor(accent, holdsPlaying), over = true)
     val contentStart = FavoriteRailX + RailChildInset
     FavoriteBlockRow(
         first = false,
@@ -1040,7 +1044,6 @@ private fun FavoriteAlbumChild(
         lit = playing,
         accent = accent,
         focusRequester = null,
-        rail = rail,
         onClick = onClick,
         onLongClick = onLongClick,
     ) {
@@ -1208,6 +1211,9 @@ private const val VisibleSlots = 5
 private val SideInset = 24.dp
 private val PlayButtonSize = 44.dp
 
+// Room between the end of a row (its length) and the play mark.
+private val PlayMarkGap = 12.dp
+
 // Radius of the inner arc. Larger means a flatter, calmer disc; smaller pinches the rows together.
 private val DiscInnerRadius = 250.dp
 
@@ -1250,6 +1256,15 @@ private fun FavoritesWheel(
     val bandColor = ink(0.035f)
     val slotColor = ink(0.06f)
     val litColor = ink(0.85f)
+    // The unfolded albums: where each one's header and last song sit in the wheel, and the colour of its ring.
+    val threads =
+        wheelItems.withIndex().mapNotNull { (i, item) ->
+            if (item is WheelItem.Header && item.open) {
+                WheelThread(i, i + item.album.items.size, railColor(accent, nowPlayingIsrc != null && item.album.holds(nowPlayingIsrc)))
+            } else {
+                null
+            }
+        }
 
     BoxWithConstraints(modifier) {
         val itemHeight = (maxHeight / VisibleSlots).coerceIn(76.dp, 112.dp)
@@ -1322,6 +1337,17 @@ private fun FavoritesWheel(
                     style = lit,
                 )
             }
+            // The albums' thread lines: each one a single ring concentric with the disc, branches off it.
+            drawWheelThreads(
+                state = state,
+                threads = threads,
+                center = c,
+                midRadius = r,
+                rowWidth = band,
+                slot = itemHeight.toPx(),
+                railX = (14.dp + (itemHeight - 32.dp) / 2).toPx(),
+                fromY = (itemHeight - 12.dp).toPx(),
+            )
             // Let the disc fade out toward the top and bottom edges.
             drawRect(
                 brush =
@@ -1556,6 +1582,7 @@ private fun WheelRow(
                 glyph = 20.dp,
             )
         }
+        Spacer(Modifier.width(PlayMarkGap))
         WheelPlayMark(playing = playing, accent = accent, state = state, index = index)
     }
 }
@@ -1709,12 +1736,6 @@ private fun WheelAlbumHeaderRow(
     onLongClick: () -> Unit,
 ) {
     val coverSize = itemHeight - 32.dp
-    val rail =
-        if (open) {
-            Modifier.albumRailHeader(14.dp + coverSize / 2, fromY = itemHeight - 12.dp, color = railColor(accent, holdsPlaying))
-        } else {
-            Modifier
-        }
     WheelSlot(
         index = index,
         itemHeight = itemHeight,
@@ -1724,7 +1745,6 @@ private fun WheelAlbumHeaderRow(
         active = active,
         onClick = onClick,
         onLongClick = onLongClick,
-        rowModifier = rail,
     ) {
         AlbumHeaderContent(
             album = album,
@@ -1770,7 +1790,6 @@ private fun WheelAlbumChildRow(
         active = active,
         onClick = onClick,
         onLongClick = onLongClick,
-        rowModifier = Modifier.albumRailChild(railX, position == album.items.lastIndex, railColor(accent, holdsPlaying)),
     ) {
         // The slot pads its row by 14dp; the song starts a little past where the thread line's curve ends.
         Spacer(Modifier.width(railX + RailChildInset - 14.dp))
@@ -1793,7 +1812,105 @@ private fun WheelAlbumChildRow(
                 }
             },
         )
+        Spacer(Modifier.width(PlayMarkGap))
         WheelPlayMark(playing = playing, accent = accent, state = state, index = index)
+    }
+}
+
+/** An unfolded album on the wheel: the slots of its header and of its last song, and the colour of its ring. */
+private class WheelThread(
+    val header: Int,
+    val last: Int,
+    val color: Color,
+)
+
+/**
+ * Draws the thread lines of the unfolded albums on the wheel. The line of an album is an arc of a circle that shares
+ * the disc's centre, so a whole album reads as one uninterrupted ring however many rows it spans; each song's branch
+ * leaves the ring toward the song along its row. The ring and all its branches are a single path in a single stroke,
+ * so nothing is painted twice where a branch parts from the ring. The ring fades with distance from the lit slot the
+ * way the rows do. It is drawn here rather than in the rows because a row cannot draw past its own edges.
+ */
+private fun DrawScope.drawWheelThreads(
+    state: LazyListState,
+    threads: List<WheelThread>,
+    center: Offset,
+    midRadius: Float,
+    rowWidth: Float,
+    slot: Float,
+    railX: Float,
+    fromY: Float,
+) {
+    if (threads.isEmpty()) return
+    val info = state.layoutInfo
+    val ref = info.visibleItemsInfo.firstOrNull() ?: return
+    val lit = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+    val refDistance = (ref.offset + ref.size / 2f - lit) / ref.size
+    // How far round the disc, below its horizontal, the middle of slot [i] lies, in radians.
+    fun angleOf(i: Int) = (refDistance + (i - ref.index)) * slot / midRadius
+
+    val ringR = midRadius + rowWidth / 2f - railX
+    val radius = RailRadius.toPx()
+    val branch = RailBranch.toPx()
+    val leave = -radius / ringR
+    val limit = 0.9f
+    val rect = Rect(center.x - ringR, center.y - ringR, center.x + ringR, center.y + ringR)
+
+    // The ring point [theta] radians below the horizontal, and a point turned about the centre by [phi] (downward).
+    fun at(theta: Float) = Offset(center.x - ringR * cos(theta), center.y + ringR * sin(theta))
+
+    fun turn(
+        p: Offset,
+        phi: Float,
+    ): Offset {
+        val dx = p.x - center.x
+        val dy = p.y - center.y
+        return Offset(center.x + dx * cos(phi) + dy * sin(phi), center.y - dx * sin(phi) + dy * cos(phi))
+    }
+
+    fun deg(theta: Float) = 180f - Math.toDegrees(theta.toDouble()).toFloat()
+
+    // Where one song's branch lies when its row is level (the row on the horizontal), turned into place per row.
+    val leaveAt = at(leave)
+    val settle = Offset(center.x - ringR + radius, center.y)
+    val k = radius * 0.5523f
+    val control1 = Offset(leaveAt.x + k * sin(leave), leaveAt.y + k * cos(leave))
+    val control2 = Offset(settle.x - k, settle.y)
+    val tip = Offset(settle.x + branch, settle.y)
+
+    // The fade, as a gradient down the ring: rows lose their strength out to about 2.7 slots from the lit one.
+    val fadeSteps = (-6..6).map { it * 0.5f }
+    val yAt = fadeSteps.map { center.y + ringR * sin(it * slot / midRadius) }
+    val top = yAt.first()
+    val span = (yAt.last() - top).coerceAtLeast(1f)
+
+    threads.forEach { thread ->
+        val startTheta = angleOf(thread.header) + asin(((fromY - slot / 2f) / ringR).coerceIn(-1f, 1f))
+        val endTheta = angleOf(thread.last) + leave
+        if (endTheta < -limit || startTheta > limit) return@forEach
+        val from = startTheta.coerceIn(-limit, limit)
+        val to = endTheta.coerceIn(-limit, limit)
+        val path = Path()
+        path.arcTo(rect, deg(from), deg(to) - deg(from), true)
+        for (i in thread.header + 1..thread.last) {
+            val phi = angleOf(i)
+            if (abs(phi) > limit) continue
+            val a = turn(leaveAt, phi)
+            path.moveTo(a.x, a.y)
+            val c1 = turn(control1, phi)
+            val c2 = turn(control2, phi)
+            val e = turn(settle, phi)
+            path.cubicTo(c1.x, c1.y, c2.x, c2.y, e.x, e.y)
+            val t = turn(tip, phi)
+            path.lineTo(t.x, t.y)
+        }
+        val stops =
+            Array(fadeSteps.size) { n ->
+                val strength = (1f - abs(fadeSteps[n]) / 2.7f).coerceIn(0f, 1f).pow(0.9f)
+                ((yAt[n] - top) / span) to thread.color.copy(alpha = thread.color.alpha * strength)
+            }
+        val brush = Brush.verticalGradient(*stops, startY = top, endY = yAt.last())
+        drawPath(path, brush, style = Stroke(width = RailWidth.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 

@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -30,17 +32,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -226,7 +226,7 @@ internal fun LazyListScope.albumEntry(
 ) {
     item(key = album.key) { header() }
     if (expanded) {
-        items(album.items.size, key = { "${album.items[it].value.isrc}-${album.items[it].index}" }) { position ->
+        items(album.items.size, key = { album.songKey(it) }) { position ->
             // The wrapper carries the unfold animation: songs fade in under the header and the rows below make room.
             Box(Modifier.fillMaxWidth().animateItem()) { child(position, album.items[position]) }
         }
@@ -238,9 +238,9 @@ internal fun LazyListScope.albumEntry(
 // runs down the left of every song in it, and each song branches off it through a small curve.
 // ---------------------------------------------------------------------------------------------
 
-private val RailWidth = 2.dp
-private val RailRadius = 12.dp
-private val RailBranch = 10.dp
+internal val RailWidth = 2.dp
+internal val RailRadius = 12.dp
+internal val RailBranch = 10.dp
 private val RailGap = 8.dp
 
 /** Distance from the rail to where a song's content starts. */
@@ -253,65 +253,94 @@ internal fun railColor(
     playing: Boolean,
 ): Color = if (playing) accent.copy(alpha = 0.75f) else ink(0.22f)
 
-/** Draws [draw] behind the content, or on top of it when [over] is set (a row with its own fill needs that). */
-private fun Modifier.railLayer(
-    over: Boolean,
-    draw: DrawScope.() -> Unit,
-): Modifier =
-    if (over) {
-        drawWithContent {
-            drawContent()
-            draw()
+/** One unfolded album's thread line: where its header and songs sit in a lazy list, and the line's colour. */
+internal class AlbumThread(
+    val headerKey: Any,
+    val songKeys: List<Any>,
+    val color: Color,
+)
+
+/** The lazy-list key of the song at [position] of this album, the same one [albumEntry] gives it. */
+internal fun ListEntry.Album.songKey(position: Int): String = "${items[position].value.isrc}-${items[position].index}"
+
+/** The thread of every unfolded album among [entries]. */
+@Composable
+internal fun albumThreads(
+    entries: List<ListEntry>,
+    folds: AlbumFolds,
+    nowPlayingIsrc: String?,
+    accent: Color,
+): List<AlbumThread> =
+    entries.mapNotNull { entry ->
+        if (entry is ListEntry.Album && folds.isOpen(entry.id)) {
+            AlbumThread(
+                headerKey = entry.key,
+                songKeys = entry.items.indices.map { entry.songKey(it) },
+                color = railColor(accent, nowPlayingIsrc != null && entry.holds(nowPlayingIsrc)),
+            )
+        } else {
+            null
         }
-    } else {
-        drawBehind(draw)
     }
 
 /**
- * The part of the rail that belongs to an unfolded album's header: it starts under the cover ([fromY] from the top)
- * and runs to the bottom so the songs below pick it up. [x] is where the line sits from the left edge. Set [over]
- * when the row has a fill of its own, so the line is drawn on top of it instead of behind.
+ * Draws the thread lines of [threads] over a lazy list. Each album's line and every branch off it are one path in a
+ * single stroke, laid out from where the list has put the rows. Drawn row by row the pieces would meet at the seams
+ * between rows, and a translucent colour shows every overlap as a heavier patch; drawn once there is nothing to
+ * overlap. [x] is where the line sits from the list's left edge, [fromY] how far below the top of an album's header
+ * it starts (just under the cover). Each song's branch leaves the line at the middle of its row.
  */
-internal fun Modifier.albumRailHeader(
+internal fun Modifier.albumThreads(
+    state: LazyListState,
+    threads: List<AlbumThread>,
     x: Dp,
     fromY: Dp,
-    color: Color,
-    over: Boolean = false,
 ): Modifier =
-    railLayer(over) {
-        val lineX = x.toPx()
-        drawLine(color, Offset(lineX, fromY.toPx()), Offset(lineX, size.height), strokeWidth = RailWidth.toPx())
-    }
-
-/**
- * The part of the rail beside one song. The line runs the full height and a curve leaves it at the middle of the
- * row toward the song. On the [last] song the line ends in the curve instead of going on.
- */
-internal fun Modifier.albumRailChild(
-    x: Dp,
-    last: Boolean,
-    color: Color,
-    over: Boolean = false,
-): Modifier =
-    railLayer(over) {
-        val width = RailWidth.toPx()
-        val lineX = x.toPx()
-        val radius = RailRadius.toPx()
-        val branch = RailBranch.toPx()
-        val midY = size.height / 2f
-        drawLine(
-            color,
-            Offset(lineX, 0f),
-            Offset(lineX, if (last) midY - radius else size.height),
-            strokeWidth = width,
-        )
-        val elbow =
-            Path().apply {
-                moveTo(lineX, midY - radius)
-                arcTo(Rect(lineX, midY - radius * 2f, lineX + radius * 2f, midY), 180f, -90f, false)
-                lineTo(lineX + radius + branch, midY)
+    if (threads.isEmpty()) {
+        this
+    } else {
+        drawWithContent {
+            drawContent()
+            val info = state.layoutInfo
+            val visible = info.visibleItemsInfo
+            if (visible.isEmpty()) return@drawWithContent
+            val byKey = HashMap<Any, LazyListItemInfo>(visible.size * 2).also { m -> visible.forEach { m[it.key] = it } }
+            // Item offsets start where the list's content starts, which lies below the top when there is padding.
+            val origin = -info.viewportStartOffset.toFloat()
+            val lineX = x.toPx()
+            val radius = RailRadius.toPx()
+            val branch = RailBranch.toPx()
+            val startY = fromY.toPx()
+            clipRect(0f, 0f, size.width, size.height) {
+                threads.forEach { thread ->
+                    val header = byKey[thread.headerKey]
+                    val songs = thread.songKeys.mapNotNull { byKey[it] }
+                    if (header == null && songs.isEmpty()) return@forEach
+                    val endsHere = songs.isNotEmpty() && songs.last().key == thread.songKeys.last()
+                    val top = if (header != null) origin + header.offset + startY else -radius
+                    val bottom =
+                        if (endsHere) origin + songs.last().offset + songs.last().size / 2f - radius else size.height + radius
+                    val path = Path()
+                    if (bottom > top) {
+                        path.moveTo(lineX, top)
+                        path.lineTo(lineX, bottom)
+                    }
+                    songs.forEach { song ->
+                        val mid = origin + song.offset + song.size / 2f
+                        // Every curve starts with its own moveTo: the last one would otherwise be joined to the tip of
+                        // the branch before it by a straight line. The last curve starts where the line ends.
+                        path.moveTo(lineX, mid - radius)
+                        path.arcTo(Rect(lineX, mid - radius * 2f, lineX + radius * 2f, mid), 180f, -90f, false)
+                        path.lineTo(lineX + radius + branch, mid)
+                    }
+                    drawPath(
+                        path,
+                        thread.color,
+                        style = Stroke(width = RailWidth.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    )
+                }
             }
-        drawPath(elbow, color, style = Stroke(width = width, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
     }
 
 // ---------------------------------------------------------------------------------------------
@@ -475,8 +504,10 @@ internal fun AlbumGroupMenu(
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     showMove: Boolean,
+    pendingDownloads: Int,
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
+    onDownload: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onUngroup: () -> Unit,
@@ -548,6 +579,15 @@ internal fun AlbumGroupMenu(
                 }
                 MenuAction(TablerIcons.Shuffle, "Shuffle album", true) {
                     onShuffle()
+                    onDismiss()
+                }
+                // Queues every song of the album that is not on the device yet, in one go.
+                MenuAction(
+                    TablerIcons.CircleArrowDown,
+                    if (pendingDownloads > 0) "Download album" else "Album downloaded",
+                    pendingDownloads > 0,
+                ) {
+                    onDownload()
                     onDismiss()
                 }
                 if (showMove) {
