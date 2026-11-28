@@ -360,8 +360,12 @@ internal fun BoxScope.BoxedVideoControls(
  * bars back the way they were.
  */
 @Composable
-internal fun ExpandedVideoWindow(enabled: Boolean) {
+internal fun ExpandedVideoWindow(
+    enabled: Boolean,
+    keepStatusBarHidden: Boolean = false,
+) {
     val view = LocalView.current
+    val keepStatusHidden by rememberUpdatedState(keepStatusBarHidden)
     DisposableEffect(enabled, view) {
         val activity = view.context.findActivity()
         if (!enabled || activity == null) return@DisposableEffect onDispose {}
@@ -374,6 +378,7 @@ internal fun ExpandedVideoWindow(enabled: Boolean) {
         onDispose {
             activity.requestedOrientation = previous
             controller.show(WindowInsetsCompat.Type.systemBars())
+            if (keepStatusHidden) controller.hide(WindowInsetsCompat.Type.statusBars())
         }
     }
 }

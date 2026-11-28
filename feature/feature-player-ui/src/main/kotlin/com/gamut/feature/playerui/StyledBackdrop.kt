@@ -32,8 +32,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -64,8 +62,11 @@ internal class ArtworkBlurSet(
     val soft: ImageBitmap,
     val medium: ImageBitmap,
     val heavy: ImageBitmap,
+    // Sekai's "seam" tone: the cover's bottom-left and bottom-right averages, each pulled into a
+    // calm dark band and mixed. Everything that fades into colour fades into this.
     val tint: Color,
-    val luma: Float,
+    // 0..1, how much of the picture under the controls is near white (white text gets lost on it).
+    val glare: Float,
 )
 
 @Composable
@@ -225,7 +226,8 @@ private fun DrawScope.drawBase(
     artPx: Float,
     scrollPx: Float,
 ) {
-    val floor = lerp(set.tint, Color.Black, 0.55f)
+    // The seam tone itself: it is already dark and rich, darkening it again made the fade muddy.
+    val floor = set.tint
     drawRect(floor)
     if (!cover) {
         drawCover(set.heavy, top = 0f, coverHeight = size.height, smearLength = 0f)
@@ -249,17 +251,36 @@ private fun DrawScope.drawBase(
 }
 
 private fun DrawScope.drawScrim(set: ArtworkBlurSet) {
-    // Bright covers get a deeper scrim so the white controls and lyrics keep their edge.
-    val bottom = 0.46f + 0.2f * set.luma
+    val seam = set.tint
+    // 1. The colour veil: clear over the top of the blurred cover, rising to 70% of the seam tone.
     drawRect(
         brush =
             Brush.verticalGradient(
-                0f to Color.Black.copy(alpha = 0.06f),
-                0.45f to Color.Black.copy(alpha = 0.16f),
-                0.72f to Color.Black.copy(alpha = bottom * 0.8f),
-                1f to Color.Black.copy(alpha = bottom),
+                0f to seam.copy(alpha = 0f),
+                VEIL_FROM to seam.copy(alpha = 0f),
+                1f to seam.copy(alpha = VEIL_STRENGTH),
             ),
     )
+    // 2. The shade under the controls: clear, then a flat 24% black, just enough for white text.
+    drawRect(
+        brush =
+            Brush.verticalGradient(
+                SHADE_TOP to Color.Black.copy(alpha = 0f),
+                SHADE_FULL to Color.Black.copy(alpha = SHADE_ALPHA),
+                1f to Color.Black.copy(alpha = SHADE_ALPHA),
+            ),
+    )
+    // 3. Only a mostly white picture gets more black on top, so the title and controls keep their edge.
+    if (set.glare > 0.004f) {
+        drawRect(
+            brush =
+                Brush.verticalGradient(
+                    GLARE_TOP to Color.Black.copy(alpha = 0f),
+                    GLARE_FULL to Color.Black.copy(alpha = GLARE_SHADE * set.glare),
+                    1f to Color.Black.copy(alpha = GLARE_SHADE * set.glare),
+                ),
+        )
+    }
 }
 
 /**
@@ -305,34 +326,65 @@ private fun buildBlurSet(source: Bitmap): ArtworkBlurSet {
     val soft = source.boxBlurred(BLUR_PASSES, longest / SOFT_DIVISOR)
     val medium = source.boxBlurred(BLUR_PASSES, longest / MEDIUM_DIVISOR)
     val heavy = source.boxBlurred(BLUR_PASSES, longest / HEAVY_DIVISOR)
-    val tint = lowerAverage(heavy)
+    val (seam, glare) = seamAndGlare(heavy)
     return ArtworkBlurSet(
         soft = soft.asImageBitmap(),
         medium = medium.asImageBitmap(),
         heavy = heavy.asImageBitmap(),
-        tint = tint,
-        luma = ColorUtils.calculateLuminance(tint.toArgb()).toFloat().coerceIn(0f, 1f),
+        tint = seam,
+        glare = glare,
     )
 }
 
-/** Average colour of the lower part of the blurred cover, where the backdrop settles. */
-private fun lowerAverage(bitmap: Bitmap): Color {
+/**
+ * Sekai's two numbers for the foot of the cover, read off the bottom 40% of the blurred picture:
+ * the seam tone (left and right halves averaged separately, each pulled into a calm dark band,
+ * then mixed) and the glare (the share of near-white pixels, so a white cover with a black coat
+ * still counts as glaring).
+ */
+private fun seamAndGlare(bitmap: Bitmap): Pair<Color, Float> {
     val w = bitmap.width
     val h = bitmap.height
-    val y0 = (h * 0.55f).toInt().coerceIn(0, h - 1)
+    val y0 = (h * 0.6f).toInt().coerceIn(0, h - 1)
     val rows = h - y0
     val pixels = IntArray(w * rows)
     bitmap.getPixels(pixels, 0, w, 0, y0, w, rows)
-    var red = 0L
-    var green = 0L
-    var blue = 0L
-    for (p in pixels) {
-        red += p shr 16 and 0xFF
-        green += p shr 8 and 0xFF
-        blue += p and 0xFF
+    val mid = w / 2
+    val left = LongArray(3)
+    val right = LongArray(3)
+    var leftN = 0
+    var rightN = 0
+    var bright = 0
+    for (row in 0 until rows) {
+        for (x in 0 until w) {
+            val p = pixels[row * w + x]
+            val r = p shr 16 and 0xFF
+            val g = p shr 8 and 0xFF
+            val b = p and 0xFF
+            val side = if (x < mid) left else right
+            side[0] += r.toLong()
+            side[1] += g.toLong()
+            side[2] += b.toLong()
+            if (x < mid) leftN++ else rightN++
+            if (((54 * r + 183 * g + 19 * b) shr 8) >= GLARE_LUMA) bright++
+        }
     }
-    val n = pixels.size.coerceAtLeast(1)
-    return Color((red / n).toInt(), (green / n).toInt(), (blue / n).toInt())
+    val a = seamTone(left, leftN)
+    val b = seamTone(right, rightN)
+    val seam = Color((a.red + b.red) / 2f, (a.green + b.green) / 2f, (a.blue + b.blue) / 2f)
+    val share = bright.toFloat() / (pixels.size.coerceAtLeast(1))
+    val glare = ((share - GLARE_FROM) / (GLARE_TO - GLARE_FROM)).coerceIn(0f, 1f)
+    return seam to glare
+}
+
+/** Calmer and darker than the picture, so it stays rich without ever fighting the white text over it. */
+private fun seamTone(sum: LongArray, count: Int): Color {
+    val n = count.coerceAtLeast(1)
+    val hsl = FloatArray(3)
+    ColorUtils.RGBToHSL((sum[0] / n).toInt(), (sum[1] / n).toInt(), (sum[2] / n).toInt(), hsl)
+    hsl[1] = (hsl[1] * SEAM_SATURATION).coerceAtMost(SEAM_MAX_SATURATION)
+    hsl[2] = hsl[2].coerceIn(SEAM_MIN_LIGHT, SEAM_MAX_LIGHT)
+    return Color(ColorUtils.HSLToColor(hsl))
 }
 
 private fun easeStep(t: Float): Float {
@@ -357,6 +409,26 @@ private val blurSetCache =
     object : LinkedHashMap<String, ArtworkBlurSet>(0, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArtworkBlurSet>?) = size > 6
     }
+
+// Sekai's fade, as fractions of the screen's height.
+private const val VEIL_FROM = 0.552f
+private const val VEIL_STRENGTH = 0.7f
+private const val SHADE_TOP = 0.538f
+private const val SHADE_FULL = 0.75f
+private const val SHADE_ALPHA = 0.24f
+private const val GLARE_TOP = 0.48f
+private const val GLARE_FULL = 0.545f
+private const val GLARE_SHADE = 0.3f
+
+// A pixel this bright (rec. 709 luma out of 255) is one white text gets lost on.
+private const val GLARE_LUMA = 194
+private const val GLARE_FROM = 0.35f
+private const val GLARE_TO = 0.75f
+
+private const val SEAM_MIN_LIGHT = 0.14f
+private const val SEAM_MAX_LIGHT = 0.44f
+private const val SEAM_SATURATION = 1.05f
+private const val SEAM_MAX_SATURATION = 0.62f
 
 private const val BLUR_SOURCE_PX = 160
 private const val BLUR_PASSES = 3
