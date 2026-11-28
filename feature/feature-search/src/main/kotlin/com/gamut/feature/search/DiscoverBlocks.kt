@@ -43,10 +43,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -87,8 +85,10 @@ internal val DiscoverInset: Dp = 20.dp
 
 private const val HERO_COUNT = 6
 private const val HERO_ASPECT = 0.72f
-private val HeroShape = RoundedCornerShape(32.dp)
-private val HeroArtShape = RoundedCornerShape(20.dp)
+// The cover sits 10dp inside the card, so its corners are the card's less that: the two curves stay concentric.
+private val HeroShape = RoundedCornerShape(28.dp)
+private val HeroArtShape = RoundedCornerShape(18.dp)
+private val HeroCoverInset = 10.dp
 private val StationCardSize = 156.dp
 
 // ---- Moods --------------------------------------------------------------------------------------------------------
@@ -300,14 +300,6 @@ private fun HeroCarousel(
                         scaleY = scale
                         alpha = 1f - 0.4f * distance
                     },
-                // The blurred backdrop drifts against the swipe; the cover itself stays whole and put.
-                imageModifier =
-                    Modifier.graphicsLayer {
-                        val offset = (pager.currentPage - page) + pager.currentPageOffsetFraction
-                        translationX = offset * size.width * 0.2f
-                        scaleX = 1.4f
-                        scaleY = 1.4f
-                    },
             )
         }
         if (entries.size > 1) {
@@ -319,9 +311,9 @@ private fun HeroCarousel(
 }
 
 /**
- * The big cover card. The cover is shown whole: a true square, never stretched or cropped, floating over a blurred,
- * darkened copy of itself that gives the card its colour. Below it sit a quiet label, the title, who it is by and a
- * round play button. The whole card is the tap target. [imageModifier] moves only the blurred backdrop (the parallax).
+ * The big cover card: a plain tonal box with a hairline edge. The cover is shown whole, a true square, never stretched
+ * or cropped, set in the card with an even margin and concentric corners, and the card's own label rides on it as a
+ * small dark pill. Below it sit the title, who it is by and a round play button. The whole card is the tap target.
  */
 @Composable
 internal fun HeroCard(
@@ -332,7 +324,6 @@ internal fun HeroCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     aspect: Float = HERO_ASPECT,
-    imageModifier: Modifier = Modifier,
     indicator: @Composable () -> Unit = {},
 ) {
     val art = remember(item.imageUrl) { squareArtUrl(item.imageUrl, 800) }
@@ -342,58 +333,61 @@ internal fun HeroCard(
             .aspectRatio(aspect)
             .pressScale(onClick = onClick, scaleDown = 0.985f)
             .clip(HeroShape)
-            .background(ink(0.06f))
+            .background(ink(0.05f))
+            .border(1.dp, ink(0.08f), HeroShape)
             .semantics { contentDescription = "$cta ${item.title}" },
     ) {
-        // Backdrop: the same cover, blurred and pushed back. Cropping it is fine, nobody reads it as a picture.
-        ArtImage(
-            url = remember(item.imageUrl) { squareArtUrl(item.imageUrl, 200) },
-            modifier = Modifier.fillMaxSize().blur(36.dp).then(imageModifier),
-        )
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)))
         Column(Modifier.fillMaxSize()) {
             BoxWithConstraints(
-                Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
+                Modifier.weight(1f).fillMaxWidth().padding(start = HeroCoverInset, end = HeroCoverInset, top = HeroCoverInset, bottom = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 // The largest square that fits, so the cover keeps its own proportions.
                 val side = minOf(maxWidth, maxHeight)
-                ArtImage(
-                    url = art,
-                    modifier = Modifier.size(side).shadow(18.dp, HeroArtShape).clip(HeroArtShape),
-                    contentDescription = item.title,
-                    fallback = { ArtworkFallbackIcon() },
-                )
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(start = 22.dp, end = 18.dp, bottom = 20.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                Column(Modifier.weight(1f)) {
+                Box(Modifier.size(side)) {
+                    ArtImage(
+                        url = art,
+                        modifier = Modifier.fillMaxSize().clip(HeroArtShape).border(1.dp, ink(0.08f), HeroArtShape),
+                        contentDescription = item.title,
+                        fallback = { ArtworkFallbackIcon() },
+                    )
                     Text(
                         eyebrow,
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                        color = Color.White.copy(alpha = 0.72f),
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier =
+                            Modifier
+                                .align(Alignment.TopStart)
+                                .padding(12.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.6f))
+                                .padding(horizontal = 11.dp, vertical = 5.dp),
                     )
-                    Spacer(Modifier.height(4.dp))
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(start = 18.dp, end = 14.dp, bottom = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        ExplicitMark(item.track?.isExplicit, Color.White.copy(alpha = 0.78f), size = 18.dp)
+                        ExplicitMark(item.track?.isExplicit, ink(0.6f), size = 18.dp)
                         Text(
                             item.title,
-                            style = MaterialTheme.typography.headlineLarge.copy(fontSize = 26.sp, lineHeight = 30.sp),
-                            color = Color.White,
+                            style = MaterialTheme.typography.headlineLarge.copy(fontSize = 24.sp, lineHeight = 28.sp),
+                            color = ink(),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
                     }
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(3.dp))
                     Text(
                         item.subtitle,
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
-                        color = Color.White.copy(alpha = 0.78f),
+                        color = ink(0.6f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -406,17 +400,18 @@ internal fun HeroCard(
     }
 }
 
-/** A plain round button: the play triangle, or the playing bars while this card's track is the one on. */
+/** A plain round button in the page's ink colour: the play triangle, or the playing bars while this card's track is the one on. */
 @Composable
 private fun HeroButton(playing: Boolean) {
     Box(
-        Modifier.size(52.dp).clip(CircleShape).background(Color.White),
+        Modifier.size(52.dp).clip(CircleShape).background(ink(0.95f)),
         contentAlignment = Alignment.Center,
     ) {
+        val onButton = MaterialTheme.colorScheme.background
         if (playing) {
-            NowPlayingBars(color = Color.Black)
+            NowPlayingBars(color = onButton)
         } else {
-            Icon(TablerIcons.Play, null, tint = Color.Black, modifier = Modifier.size(20.dp))
+            Icon(TablerIcons.Play, null, tint = onButton, modifier = Modifier.size(20.dp))
         }
     }
 }

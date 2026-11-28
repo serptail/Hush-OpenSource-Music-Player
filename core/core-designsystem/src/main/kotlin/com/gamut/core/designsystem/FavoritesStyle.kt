@@ -5,6 +5,6 @@ enum class FavoritesStyle {
     /** A hero with a cover mosaic and the songs stacked in one rounded block. */
     Grouped,
 
-    /** The songs docked on a thin vinyl-like disc, one lit slot at the centre. */
+    /** The songs strung on a ring, one lit slot at the centre. */
     Wheel,
 }

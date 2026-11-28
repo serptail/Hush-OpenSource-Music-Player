@@ -40,47 +40,136 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
-private val SPLIT = Regex("(?i)\\s+(featuring|feat\\.?|ft\\.?|with|x|&|and)\\s+|\\s*,\\s*|\\s*/\\s*|\\s*;\\s*")
+/**
+ * What separates two credited artists: a comma, slash or semicolon, or one of the joining words with a space each
+ * side. "with" is left out on purpose, since it is part of too many names ("Sleeping With Sirens") and only reads as
+ * a credit inside brackets, which [splitArtists] handles on its own.
+ */
+private val SPLIT = Regex("(?i)\\s+(?:featuring|feat\\.?|ft\\.?|vs\\.?|x|&|and)\\s+|\\s*,\\s*|\\s*/\\s*|\\s*;\\s*")
 
-private val KEEP_TOGETHER =
+/** A marker a bracketed credit opens with: "(feat. A)", "(with A)". Dropped from the name that follows it. */
+private val LEADING_MARKER = Regex("(?i)^(?:featuring|feat\\.?|ft\\.?|vs\\.?|with)\\s+")
+
+/** Names with a separator inside them, which would otherwise be torn apart wherever they turn up in a credit. */
+private val KEEP_TOGETHER: List<String> =
     listOf(
         "tyler, the creator",
         "earth, wind & fire",
         "crosby, stills & nash",
         "crosby, stills, nash & young",
+        "emerson, lake & palmer",
+        "peter, paul & mary",
         "simon & garfunkel",
         "hall & oates",
-        "salt-n-pepa",
-        "florence + the machine",
+        "sonny & cher",
+        "ike & tina turner",
+        "sam & dave",
+        "big & rich",
+        "brooks & dunn",
+        "matt & kim",
+        "mel & kim",
+        "chase & status",
+        "angus & julia stone",
+        "macklemore & ryan lewis",
+        "eric b. & rakim",
         "years & years",
         "mumford & sons",
-        "of monsters and men",
-        "king gizzard & the lizard wizard",
         "belle & sebastian",
-        "brooks & dunn",
-        "ac/dc",
-        "kc and the sunshine band",
-        "bell biv devoe",
-        "dan + shay",
-        "coheed and cambria",
-        "panic! at the disco",
         "iron & wine",
-        "matt and kim",
-        "me first and the gimme gimmes",
-    )
+        "king gizzard & the lizard wizard",
+        "of monsters & men",
+        "kc & the sunshine band",
+        "coheed & cambria",
+        "me first & the gimme gimmes",
+        "florence & the machine",
+        "echo & the bunnymen",
+        "tom petty & the heartbreakers",
+        "bob marley & the wailers",
+        "sly & the family stone",
+        "kool & the gang",
+        "hootie & the blowfish",
+        "marina & the diamonds",
+        "katrina & the waves",
+        "gerry & the pacemakers",
+        "prince & the revolution",
+        "florence + the machine",
+        "dan + shay",
+        "sleeping with sirens",
+        "bell biv devoe",
+        "panic! at the disco",
+        "salt-n-pepa",
+        "ac/dc",
+    ).flatMap { name -> if (" & " in name) listOf(name, name.replace(" & ", " and ")) else listOf(name) }
+        .sortedByDescending { it.length }
 
+private const val KEPT_OPEN = '\uE000'
+private const val KEPT_CLOSE = '\uE001'
+private val KEPT = Regex("$KEPT_OPEN(\\d+)$KEPT_CLOSE")
+
+/** Whether the text from [start] up to [end] in [text] stands alone, with no letter or digit touching it either side. */
+private fun standsAlone(
+    text: String,
+    start: Int,
+    end: Int,
+): Boolean {
+    val before = text.getOrNull(start - 1)
+    val after = text.getOrNull(end)
+    return (before == null || !before.isLetterOrDigit()) && (after == null || !after.isLetterOrDigit())
+}
+
+/**
+ * The artists named in [credit], in order. Known names that hold a separator ("Tyler, The Creator", "Simon &
+ * Garfunkel") are kept whole wherever they come in the credit, and a bracketed credit ("A (feat. B)", "A (with B)")
+ * gives its artist without the "feat." in front of it.
+ */
 fun splitArtists(credit: String): List<String> {
     val trimmed = credit.trim()
     if (trimmed.isEmpty()) return emptyList()
-    if (KEEP_TOGETHER.any { it.equals(trimmed, ignoreCase = true) }) return listOf(trimmed)
-    val unwrapped = trimmed.replace(Regex("[(\\[]"), " feat. ").replace(Regex("[)\\]]"), "")
-    return unwrapped
-        .split(SPLIT)
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
-        .distinctBy { it.lowercase() }
-        .ifEmpty { listOf(trimmed) }
+
+    // Lift the names that must stay whole out of the text, leaving a marker in each place.
+    var rest = trimmed
+    val kept = ArrayList<String>()
+    for (name in KEEP_TOGETHER) {
+        var from = 0
+        while (true) {
+            val at = rest.indexOf(name, from, ignoreCase = true)
+            if (at < 0) break
+            val end = at + name.length
+            if (!standsAlone(rest, at, end)) {
+                from = at + 1
+                continue
+            }
+            kept += rest.substring(at, end)
+            val marker = "$KEPT_OPEN${kept.lastIndex}$KEPT_CLOSE"
+            rest = rest.replaceRange(at, end, marker)
+            from = at + marker.length
+        }
+    }
+
+    val names =
+        rest
+            .replace(Regex("[(\\[]"), ", ")
+            .replace(Regex("[)\\]]"), "")
+            .split(SPLIT)
+            .map { it.trim() }
+            .withIndex()
+            // Only a name after the first can open with a marker; a first name like "With Confidence" is a name.
+            .map { (i, name) -> if (i > 0) name.replace(LEADING_MARKER, "").trim() else name }
+            .filter { it.isNotEmpty() }
+            .map { name -> KEPT.replace(name) { kept[it.groupValues[1].toInt()] } }
+            .distinctBy { it.lowercase() }
+    return names.ifEmpty { listOf(trimmed) }
 }
+
+/**
+ * Whether [credit] names [artist], alone or among others. Where a song sits under its own artist's page or album, that
+ * artist needn't be repeated, and a collaboration that includes them counts the same as a solo song, so a multi-artist
+ * credit shows where a single artist would and nowhere else.
+ */
+fun creditIncludes(
+    credit: String,
+    artist: String?,
+): Boolean = !artist.isNullOrBlank() && splitArtists(credit).any { it.equals(artist.trim(), ignoreCase = true) }
 
 val LocalArtistPhotoResolver = compositionLocalOf<suspend (name: String, albumTitle: String?) -> String?> { { _, _ -> null } }
 

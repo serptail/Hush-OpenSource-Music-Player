@@ -56,6 +56,7 @@ import com.gamut.core.designsystem.ExplicitMark
 import com.gamut.core.designsystem.LocalCoverPalette
 import com.gamut.core.designsystem.NowPlayingBars
 import com.gamut.core.designsystem.TablerIcons
+import com.gamut.core.designsystem.creditIncludes
 import com.gamut.core.designsystem.ink
 import com.gamut.core.designsystem.pressScale
 import com.gamut.core.designsystem.splitArtists
@@ -479,11 +480,15 @@ internal fun RowScope.AlbumChildContent(
     trailing()
 }
 
-/** Whether a song should show its artist inside an album: only when it is not just the album's own artist. */
+/**
+ * Whether a song should show its artist inside an album: only when the album's own artist isn't among its credits. A
+ * collaboration that includes the album's artist is treated like any other song of the album, so a multi-artist credit
+ * never turns up in an album where the other songs name no artist.
+ */
 internal fun showsArtistInAlbum(
     track: Track,
     album: ListEntry.Album,
-): Boolean = !splitArtists(track.artist).let { it.size == 1 && it.first().equals(album.artist, ignoreCase = true) }
+): Boolean = !creditIncludes(track.artist, album.artist)
 
 // ---------------------------------------------------------------------------------------------
 // The album's own menu.
