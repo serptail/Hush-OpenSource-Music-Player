@@ -150,6 +150,53 @@ internal fun StyledPlayerLayer(
     extras: @Composable () -> Unit,
     highlight: Color,
 ) {
+    if (style == PlayerStyle.Immersive) {
+        ImmersivePlayerLayer(
+            track = track,
+            rawArt = rawArt,
+            blurArt = blurArt,
+            active = active,
+            isPlaying = isPlaying,
+            live = live,
+            loading = loading,
+            progress = progress,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            onScrub = onScrub,
+            onSeekFraction = onSeekFraction,
+            onTogglePlay = onTogglePlay,
+            onPrevious = onPrevious,
+            onNext = onNext,
+            isFavorite = isFavorite,
+            onToggleFavorite = onToggleFavorite,
+            onArtist = onArtist,
+            lyricsOn = lyricsOn,
+            lyricsState = lyricsState,
+            playhead = playhead,
+            lyricsOpen = lyricsOpen,
+            onLyricsOpenChange = onLyricsOpenChange,
+            onSeekToMs = onSeekToMs,
+            onRetryLyrics = onRetryLyrics,
+            shuffleOn = shuffleOn,
+            repeatMode = repeatMode,
+            accent = accent,
+            modActive = modActive,
+            onShuffle = onShuffle,
+            onQueue = onQueue,
+            onAddToPlaylist = onAddToPlaylist,
+            onRepeat = onRepeat,
+            onMod = onMod,
+            onMore = onMore,
+            videoSupported = videoSupported,
+            videoOn = videoOn,
+            onToggleVideo = onToggleVideo,
+            onBack = onBack,
+            volumeHud = volumeHud,
+            coverFocus = coverFocus,
+            extras = extras,
+        )
+        return
+    }
     val bannerModel = remember(rawArt) { coverBannerModel(rawArt) }
     // The cover style blurs the exact image the banner shows so the two line up pixel for pixel.
     val backdropBlur = rememberArtworkBlurSet(if (style == PlayerStyle.Cover) bannerModel else blurArt, prepare = true)
@@ -568,7 +615,7 @@ private fun LyricsHeader(
 }
 
 @Composable
-private fun LyricsWindow(
+internal fun LyricsWindow(
     lyricsState: LyricsState,
     flowLines: List<FlowLine>?,
     trackKey: String,
