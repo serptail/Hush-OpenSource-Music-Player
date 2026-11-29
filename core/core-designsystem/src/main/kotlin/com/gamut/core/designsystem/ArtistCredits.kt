@@ -1,5 +1,8 @@
 package com.gamut.core.designsystem
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,7 +41,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 
 /**
  * What separates two credited artists: a comma, slash or semicolon, or one of the joining words with a space each
@@ -181,10 +183,21 @@ fun rememberArtistPhotos(
     val resolver = LocalArtistPhotoResolver.current
     var photos by remember(names) { mutableStateOf<Map<String, String?>>(emptyMap()) }
     LaunchedEffect(names, albumTitle) {
-        names.forEach { name ->
-            if (name !in photos) {
-                val url = runCatching { resolver(name, albumTitle) }.getOrNull()
-                photos = photos + (name to url)
+        // All credited artists are looked up at once, so one slow lookup can't hold the others back. A featured artist
+        // isn't on the album being shown, so when the album-checked lookup finds nothing, it is retried without it.
+        coroutineScope {
+            names.filter { it !in photos }.forEach { name ->
+                launch {
+                    val url =
+                        try {
+                            resolver(name, albumTitle) ?: resolver(name, null)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                    photos = photos + (name to url)
+                }
             }
         }
     }
@@ -213,7 +226,7 @@ fun ArtistStack(
     ) {
         for (i in discs - 1 downTo 0) {
             val isMore = i >= shown.size
-            val fade = 1f - 0.22f * i
+            val fade = 1f
             Box(
                 Modifier
                     .offset(x = step * i)
@@ -250,7 +263,7 @@ private fun Initial(
     name: String,
     size: Dp,
 ) {
-    Box(Modifier.size(size).background(ink(0.14f)), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size).background(ink(0.24f)), contentAlignment = Alignment.Center) {
         Text(
             name
                 .trim()
@@ -275,20 +288,12 @@ fun ArtistPickerSheet(
     val scope = rememberCoroutineScope()
     val photos = rememberArtistPhotos(names, albumTitle)
 
-    GamutSheet(
-        onDismiss = onDismiss,
-        sheetState = sheetState,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = ink(0.3f)) },
-    ) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
-            Text(
-                "Artists on this song",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = ink(),
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
-            )
-            LazyColumn {
-                items(names, key = { it }) { name ->
+    GamutSheet(onDismiss = onDismiss, sheetState = sheetState, scrollable = true) {
+        Column(Modifier.sheetContent(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SheetHeader(title = "Artists on this song", subtitle = "${names.size} artists")
+            SheetCard {
+                names.forEachIndexed { i, name ->
+                    if (i > 0) SheetCardDivider(startInset = 82.dp)
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -300,7 +305,7 @@ fun ArtistPickerSheet(
                                     }
                                 },
                                 scaleDown = 0.98f,
-                            ).padding(horizontal = 24.dp, vertical = 10.dp),
+                            ).padding(horizontal = 18.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
@@ -325,7 +330,7 @@ fun ArtistPickerSheet(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        Icon(TablerIcons.ChevronRight, null, tint = ink(0.4f), modifier = Modifier.size(18.dp))
+                        SheetBadge(TablerIcons.ChevronRight, size = 30.dp, tint = ink(0.6f), fill = ink(0.06f))
                     }
                 }
             }
