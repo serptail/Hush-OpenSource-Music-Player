@@ -15,6 +15,13 @@ data class YoutubeCandidate(
     val thumbnailUrl: String? = null,
 )
 
+/** An artist found on YouTube Music: the name it shows, its profile picture, and how many people subscribe. */
+data class YoutubeArtistHit(
+    val name: String,
+    val thumbnailUrl: String?,
+    val subscribers: Long = 0,
+)
+
 fun isValidYoutubeVideoId(value: String): Boolean = YoutubeVideoId.matches(value)
 
 interface YoutubeMusicSearchSource {
@@ -24,4 +31,7 @@ interface YoutubeMusicSearchSource {
 
     /** Query completions for a half-typed [query]; empty when the source cannot offer any. */
     suspend fun suggestions(query: String): List<String> = emptyList()
+
+    /** YouTube Music artists matching [query], best match first; empty when the source cannot offer any. */
+    suspend fun searchArtists(query: String): List<YoutubeArtistHit> = emptyList()
 }

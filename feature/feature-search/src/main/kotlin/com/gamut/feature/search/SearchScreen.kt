@@ -149,6 +149,12 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/**
+ * The Shazam button is a 24dp icon whose ring spans 29.99 of its 32-unit canvas, so the circle you see is 22.5dp wide.
+ * The profile avatar is drawn at exactly that width so the two circles in the header match.
+ */
+private val HeaderCircle = 24.dp * (29.992f / 32f)
+
 internal val TextPrimary: Color
     @Composable @ReadOnlyComposable
     get() = ink()
@@ -374,7 +380,7 @@ fun SearchScreen(
                         ProfileAvatar(
                             name = profileName,
                             seed = profileSeed,
-                            size = 34.dp,
+                            size = HeaderCircle,
                             guestIcon = PhosphorIcons.Regular.User,
                             image = profileImage,
                         )
