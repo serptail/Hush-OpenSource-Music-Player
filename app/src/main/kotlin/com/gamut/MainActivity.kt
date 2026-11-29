@@ -405,6 +405,10 @@ private fun GamutApp(
             animationSpec = tween(GamutMotion.NAV_MS, easing = GamutMotion.Standard),
             label = "home-alpha",
         )
+    // Which side Home slides in from. -1 (the default) is from the left, as when returning from a page
+    // that was pushed over it; +1 is from the right, for a forward move such as Settings > Your Playlists.
+    val homeEnterSide = remember { mutableFloatStateOf(-1f) }
+    LaunchedEffect(Unit) { snapshotFlow { homeAlpha.value }.collect { if (it >= 1f) homeEnterSide.floatValue = -1f } }
     val scope = rememberCoroutineScope()
     var selectedTrack by remember { mutableStateOf<Track?>(null) }
     val layerPos = remember { Animatable(0f) }
@@ -423,6 +427,8 @@ private fun GamutApp(
     val settingsX = remember { Animatable(1f) }
     var settingsComposed by remember { mutableStateOf(false) }
     var prevRoute by remember { mutableStateOf<String?>(null) }
+    // Set when Settings is left to go *forward* into Home (Your Playlists), so it slides out to the left.
+    var settingsLeavesForward by remember { mutableStateOf(false) }
     LaunchedEffect(showLoading) {
         if (!showLoading) {
             delay(300)
@@ -436,7 +442,16 @@ private fun GamutApp(
         val spec = tween<Float>(GamutMotion.NAV_MS, easing = GamutMotion.Standard)
         when {
             r == "settings" -> settingsX.animateTo(0f, spec)
-            prev == "settings" && (r == null || r == "home") -> settingsX.animateTo(1f, spec)
+            prev == "settings" && (r == null || r == "home") -> {
+                if (settingsLeavesForward) {
+                    settingsLeavesForward = false
+                    settingsX.animateTo(-1f, spec)
+                    // Park it on the right again so the next visit slides in from the right as usual.
+                    settingsX.snapTo(1f)
+                } else {
+                    settingsX.animateTo(1f, spec)
+                }
+            }
             prev == "settings" -> settingsX.animateTo(-1f, spec)
             r == null || r == "home" -> settingsX.snapTo(1f)
         }
@@ -812,6 +827,7 @@ private fun GamutApp(
                                     HomeTabs(
                                         active = (currentRoute == null || currentRoute == "home") && !createOpen,
                                         homeAlpha = homeShift,
+                                        homeSide = { homeEnterSide.floatValue },
                                         showBar = !(playerCovering || createCovering),
                                         searchVm = searchVm,
                                         libraryVm = appLibraryVm,
@@ -842,8 +858,13 @@ private fun GamutApp(
                                             onBack = { nav.popBackStack() },
                                             onLikedSongs = { nav.navigate("favorites") },
                                             onPlaylists = {
+                                                settingsLeavesForward = true
+                                                homeEnterSide.floatValue = 1f
                                                 openLibraryTick++
-                                                nav.popBackStack("home", false)
+                                                if (!nav.popBackStack("home", false)) {
+                                                    settingsLeavesForward = false
+                                                    homeEnterSide.floatValue = -1f
+                                                }
                                             },
                                             onRecentlyPlayed = { openLayer(SettingsPage.Recent) },
                                             onShazamHistory = { openLayer(SettingsPage.Shazam) },
@@ -863,6 +884,8 @@ private fun GamutApp(
                                         open = layerOpen,
                                         position = layerPos,
                                         onClose = closeLayer,
+                                        parentShift = { settingsX.value },
+                                        parentActive = currentRoute == "settings",
                                     ) {
                                         val recent by recentVm.tracks.collectAsState()
                                         RecentlyPlayedScreen(
@@ -878,6 +901,8 @@ private fun GamutApp(
                                         open = layerOpen,
                                         position = layerPos,
                                         onClose = closeLayer,
+                                        parentShift = { settingsX.value },
+                                        parentActive = currentRoute == "settings",
                                     ) {
                                         val shazamHistory by shazamVm.history.collectAsState()
                                         ShazamHistoryScreen(
@@ -896,6 +921,8 @@ private fun GamutApp(
                                         open = layerOpen,
                                         position = layerPos,
                                         onClose = closeLayer,
+                                        parentShift = { settingsX.value },
+                                        parentActive = currentRoute == "settings",
                                     ) {
                                         AppearanceScreen(onBack = closeLayer, nowPlaying = nowPlayingDocked)
                                     }
@@ -906,6 +933,8 @@ private fun GamutApp(
                                         open = layerOpen,
                                         position = layerPos,
                                         onClose = closeLayer,
+                                        parentShift = { settingsX.value },
+                                        parentActive = currentRoute == "settings",
                                     ) {
                                         PlaybackSettingsScreen(onBack = closeLayer, nowPlaying = nowPlayingDocked)
                                     }
@@ -916,6 +945,8 @@ private fun GamutApp(
                                         open = layerOpen,
                                         position = layerPos,
                                         onClose = closeLayer,
+                                        parentShift = { settingsX.value },
+                                        parentActive = currentRoute == "settings",
                                     ) {
                                         StorageSettingsScreen(onBack = closeLayer, nowPlaying = nowPlayingDocked)
                                     }
@@ -926,6 +957,8 @@ private fun GamutApp(
                                         open = layerOpen,
                                         position = layerPos,
                                         onClose = closeLayer,
+                                        parentShift = { settingsX.value },
+                                        parentActive = currentRoute == "settings",
                                     ) {
                                         ProfileScreen(onBack = closeLayer, nowPlaying = nowPlayingDocked)
                                     }
@@ -936,6 +969,8 @@ private fun GamutApp(
                                         open = layerOpen,
                                         position = layerPos,
                                         onClose = closeLayer,
+                                        parentShift = { settingsX.value },
+                                        parentActive = currentRoute == "settings",
                                     ) {
                                         FeedbackScreen(onBack = closeLayer, nowPlaying = nowPlayingDocked)
                                     }
@@ -945,6 +980,8 @@ private fun GamutApp(
                                         open = layerOpen,
                                         position = layerPos,
                                         onClose = closeLayer,
+                                        parentShift = { settingsX.value },
+                                        parentActive = currentRoute == "settings",
                                     ) {
                                         AboutScreen(onBack = closeLayer, nowPlaying = nowPlayingDocked)
                                     }
@@ -1201,7 +1238,7 @@ private fun GamutApp(
                                 )
                             }
                             PlayerArtFlight(dock = playerDock, motion = playerMotion)
-                            BackHandler(enabled = !homeShowing && !playerOpen && !layerOpen && !createOpen) { nav.popBackStack() }
+                            BackHandler(enabled = !homeShowing && !playerOpen && !(layerOpen && currentRoute == "settings") && !createOpen) { nav.popBackStack() }
                             BackHandler(enabled = layerOpen && currentRoute == "settings" && !playerOpen) { closeLayer() }
                             BackHandler(enabled = createOpen && !playerOpen) { closeCreate() }
                             if (shazamState !is ShazamState.Idle) {
@@ -1384,6 +1421,7 @@ private fun AnimatedVisibilityScope.Settled(content: @Composable () -> Unit) {
 private fun HomeTabs(
     active: Boolean,
     homeAlpha: State<Float>,
+    homeSide: () -> Float,
     showBar: Boolean,
     searchVm: SearchViewModel,
     libraryVm: LibraryViewModel,
@@ -1460,7 +1498,18 @@ private fun HomeTabs(
             focusSearchTick++
         }
     }
-    LaunchedEffect(openLibraryTick) { if (openLibraryTick > 0) goTo(1) }
+    LaunchedEffect(openLibraryTick) {
+        if (openLibraryTick > 0) {
+            // Coming from Settings Home is still sliding in, so land on Library directly instead of
+            // visibly swiping between tabs mid-transition.
+            if (homeAlpha.value < 0.5f) {
+                tab = 1
+                position.snapTo(1f)
+            } else {
+                goTo(1)
+            }
+        }
+    }
     BackHandler(enabled = active && tab == 1) { goTo(0) }
     if (active) TransparentStatusBar(darkIcons = palette.isLight)
 
@@ -1469,7 +1518,7 @@ private fun HomeTabs(
             .fillMaxSize()
             .graphicsLayer {
                 val shown = homeAlpha.value
-                translationX = -(1f - shown) * size.width
+                translationX = homeSide() * (1f - shown) * size.width
                 if (shown <= 0f) alpha = 0f
             }.then(if (active) Modifier else Modifier.consumeTouches().clearAndSetSemantics {})
             .focusLayer(active),
@@ -1660,19 +1709,26 @@ private fun SlideLayer(
     open: Boolean,
     position: Animatable<Float, AnimationVector1D>,
     onClose: () -> Unit,
+    // A sub-page of Settings is not part of the NavHost, so it has to follow Settings itself when another
+    // route (an artist, an album...) is pushed over it. Otherwise it stays on screen underneath that page.
+    parentShift: () -> Float = { 0f },
+    parentActive: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     if (!composed) return
     val scope = rememberCoroutineScope()
     var widthPx by remember { mutableFloatStateOf(1f) }
-    val live = selected && open
+    val live = selected && open && parentActive
     Box(
         Modifier
             .fillMaxSize()
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
             .graphicsLayer {
                 val rel = if (selected) 1f - position.value else 1f
-                translationX = rel * size.width
+                // Only a page that is actually showing moves with its parent; a hidden one stays parked off
+                // screen so it can never end up invisible but on top of another page's touches.
+                val follow = if (selected && rel < 1f) parentShift() else 0f
+                translationX = (rel + follow) * size.width
                 if (rel >= 1f) alpha = 0f
             }.then(if (live) Modifier else Modifier.clearAndSetSemantics {})
             .focusLayer(live)

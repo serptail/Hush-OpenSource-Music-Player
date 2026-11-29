@@ -185,8 +185,9 @@ fun ConnectSheet(
 
 /**
  * The top of the sheet: the Bluetooth glyph on a disc, with rings spreading out from it. Connected, the rings pulse in
- * the cover's accent; with Bluetooth on but nothing paired they drift slowly in the ink; off, only the faint guide
- * rings remain. With system animations switched off the rings stand still.
+ * the cover's accent; with Bluetooth on but nothing paired they drift slowly in the ink; off, nothing is drawn around
+ * the disc. Only the moving waves are drawn, never fixed guide rings. With system animations switched off the waves
+ * stand still.
  */
 @Composable
 private fun RouteHero(route: Route) {
@@ -263,10 +264,6 @@ private fun RouteRings(
         val phase = phaseState.value
         val minR = HeroDisc.toPx() / 2f + 1.dp.toPx()
         val maxR = size.height / 2f
-        // Resting guide rings: always there, so the hero has a shape even when nothing is happening.
-        listOf(0.0f, 0.5f, 1f).forEach { f ->
-            drawCircle(inkColor.copy(alpha = 0.06f), radius = mix(minR, maxR, f), center = center, style = Stroke(1.dp.toPx()))
-        }
         if (strength > 0.01f) {
             for (i in 0..2) {
                 val p = (phase + i / 3f) % 1f
