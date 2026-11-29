@@ -61,6 +61,8 @@ sealed interface Suggestion {
         val title: String,
         val artist: String,
         val imageUrl: String?,
+        /** The catalogue's album id, so a tap can open the album itself rather than search its name. */
+        val albumId: Long,
     ) : Suggestion {
         override val key: String get() = "album:" + TrackIdentity.fold("$title $artist")
 
@@ -192,6 +194,7 @@ class SuggestionEngine
                                         title = title,
                                         artist = it.artist?.name.orEmpty(),
                                         imageUrl = it.coverBig ?: it.coverXl,
+                                        albumId = it.id,
                                     ),
                                 )
                             }

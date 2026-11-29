@@ -41,13 +41,15 @@ import com.gamut.core.designsystem.squareArtUrl
 /**
  * Typeahead under the search field: artists, songs and albums with artwork, then the user's own history and
  * text completions, all ranked on one scale by [SuggestionRanker]. Tapping a row acts on it (open the
- * artist, search the song or album); the arrow on text rows drops the completion into the field to refine it.
+ * artist or album, play the song); the arrow on text rows drops the completion into the field to refine it.
  */
 @Composable
 internal fun SuggestionPanel(
     typed: String,
     suggestions: List<Suggestion>,
     onArtist: (Suggestion.Artist) -> Unit,
+    onSong: (Suggestion.Song) -> Unit,
+    onAlbum: (Suggestion.Album) -> Unit,
     onSearch: (String) -> Unit,
     onFill: (String) -> Unit,
 ) {
@@ -84,7 +86,7 @@ internal fun SuggestionPanel(
                             imageUrl = suggestion.imageUrl,
                             circle = false,
                             verified = false,
-                            onClick = { onSearch(suggestion.searchText) },
+                            onClick = { onSong(suggestion) },
                         )
                     }
 
@@ -96,7 +98,7 @@ internal fun SuggestionPanel(
                             imageUrl = suggestion.imageUrl,
                             circle = false,
                             verified = false,
-                            onClick = { onSearch(suggestion.searchText) },
+                            onClick = { onAlbum(suggestion) },
                         )
                     }
 

@@ -52,6 +52,9 @@ internal fun PlayerOptionsSheet(
     /** Null hides the row. [downloadStatus] is the row's right-hand text ("Downloaded", "Downloading\u2026"). */
     onDownload: (() -> Unit)? = null,
     downloadStatus: String? = null,
+    /** Null hides the row (Cast is not available here). [castStatus] is its subtitle: the device playing. */
+    onCast: (() -> Unit)? = null,
+    castStatus: String? = null,
     /** No longer used: ON/OFF values are neutral so they stay legible on every theme. Kept so callers don't break. */
     @Suppress("UNUSED_PARAMETER") accent: Color = MaterialTheme.colorScheme.primary,
 ) {
@@ -97,6 +100,10 @@ internal fun PlayerOptionsSheet(
             SheetCard {
                 SheetActionRow(TablerIcons.Share, "Share", onShare)
                 SheetCardDivider()
+                if (onCast != null) {
+                    SheetActionRow(TablerIcons.Cast, "Cast", onCast, subtitle = castStatus)
+                    SheetCardDivider()
+                }
                 SheetActionRow(
                     TablerIcons.Heart,
                     if (isFavorite) "Remove from favorites" else "Add to favorites",

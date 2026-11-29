@@ -149,11 +149,16 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/** Header action buttons: a 44dp touch target around a 27dp glyph. */
+internal val HeaderButton = 44.dp
+internal val HeaderIcon = 27.dp
+
 /**
- * The Shazam button is a 24dp icon whose ring spans 29.99 of its 32-unit canvas, so the circle you see is 22.5dp wide.
- * The profile avatar is drawn at exactly that width so the two circles in the header match.
+ * The Shazam button is a 27dp icon whose thin ring spans 29.99 of its 32-unit canvas, so the circle you see is 25.3dp
+ * wide. A faint filled avatar disc has a softer edge than that crisp outline and reads smaller at the same width, so
+ * the avatar is drawn 2dp wider to look the same size beside it.
  */
-private val HeaderCircle = 24.dp * (29.992f / 32f)
+private val HeaderCircle = HeaderIcon * (29.992f / 32f) + 2.dp
 
 internal val TextPrimary: Color
     @Composable @ReadOnlyComposable
@@ -348,29 +353,29 @@ fun SearchScreen(
                     }
                     if (showingDiscover && LocalInputModeManager.current.inputMode == InputMode.Keyboard) {
                         Box(
-                            Modifier.size(40.dp).pressScale(onClick = { viewModel.refreshDiscover() }).semantics {
+                            Modifier.size(HeaderButton).pressScale(onClick = { viewModel.refreshDiscover() }).semantics {
                                 contentDescription =
                                     "Refresh Discover"
                             },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(TablerIcons.Refresh, null, tint = ink(0.9f), modifier = Modifier.size(24.dp))
+                            Icon(TablerIcons.Refresh, null, tint = ink(0.9f), modifier = Modifier.size(HeaderIcon))
                         }
                     }
                     headerExtra()
                     Box(
-                        Modifier.size(40.dp).pressScale(onClick = onShazam, scaleDown = 0.92f),
+                        Modifier.size(HeaderButton).pressScale(onClick = onShazam, scaleDown = 0.92f),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             painterResource(com.gamut.core.designsystem.R.drawable.ic_shazam),
                             "Identify a song",
                             tint = ink(0.9f),
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(HeaderIcon),
                         )
                     }
                     Box(
-                        Modifier.size(40.dp).then(profileModifier).pressScale(onClick = onProfile).semantics {
+                        Modifier.size(HeaderButton).then(profileModifier).pressScale(onClick = onProfile).semantics {
                             contentDescription =
                                 "Profile"
                         },
@@ -641,6 +646,32 @@ fun SearchScreen(
                                                 openArtistItem(
                                                     DiscoverItem(id = "suggest-${artist.name}", title = artist.name, subtitle = "", imageUrl = artist.imageUrl.orEmpty()),
                                                 )
+                                            },
+                                            onSong = { song ->
+                                                saveRecent(song.searchText)
+                                                keyboard?.hide()
+                                                viewModel.playSuggestedSong(
+                                                    song,
+                                                    onReady = { first, queue -> onTrackSelected(first, queue) },
+                                                    // Nothing playable came back: fall back to showing the results for it.
+                                                    onFailed = { viewModel.updateQuery(song.searchText) },
+                                                )
+                                            },
+                                            onAlbum = { album ->
+                                                saveRecent(album.searchText)
+                                                keyboard?.hide()
+                                                if (album.albumId > 0) {
+                                                    onAlbumSelected(
+                                                        DiscoverItem(
+                                                            id = FeedRepository.DEEZER_ALBUM_PREFIX + album.albumId,
+                                                            title = album.title,
+                                                            subtitle = album.artist,
+                                                            imageUrl = album.imageUrl.orEmpty(),
+                                                        ),
+                                                    )
+                                                } else {
+                                                    viewModel.updateQuery(album.searchText)
+                                                }
                                             },
                                             onSearch = { picked ->
                                                 saveRecent(picked)
