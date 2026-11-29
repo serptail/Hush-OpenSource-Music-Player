@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -40,6 +42,7 @@ import com.gamut.core.designsystem.CoverPalette
 import com.gamut.core.designsystem.LocalCoverPalette
 import com.gamut.core.designsystem.ink
 import com.gamut.core.designsystem.pressScale
+import com.gamut.core.designsystem.softResize
 import java.util.Locale
 
 /*
@@ -63,9 +66,29 @@ internal fun autoSurfaceColor(dark: Boolean): Color = if (dark) Color(0xFF27272C
 /** Where a row's text starts. Dividers are inset to match, so they never cut under the icon. */
 private val TextInset = GroupedRowInset + GroupedIconSize + GroupedIconGap
 
+/**
+ * One titled group: the header sits above its own rounded block and an optional plain-language footer
+ * under it. Prefer several of these to one long [SettingsBlock] with headers inside, so a page reads as
+ * separate, scannable groups.
+ */
+@Composable
+fun SettingsSection(
+    title: String,
+    modifier: Modifier = Modifier,
+    footer: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier.fillMaxWidth().softResize()) {
+        GroupedHeader(title)
+        SettingsBlock(topPadding = 0.dp, content = content)
+        if (footer != null) GroupedFooter(footer)
+    }
+}
+
 @Composable
 fun SettingsBlock(
     modifier: Modifier = Modifier,
+    topPadding: Dp = 20.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // Either the see-through tint ("Surface opacity") or, with "Solid surface" on, an opaque fill.
@@ -84,7 +107,7 @@ fun SettingsBlock(
             else -> Color(picked)
         }
 
-    val shaped = modifier.fillMaxWidth().padding(top = 20.dp).clip(BlockShape)
+    val shaped = modifier.fillMaxWidth().padding(top = topPadding).clip(BlockShape)
     if (solidFill == null) {
         Column(shaped.background(ink(opacity)), content = content)
     } else {
@@ -156,6 +179,25 @@ fun GroupedDivider(start: Dp = TextInset) {
     )
 }
 
+internal const val SubtitleMaxLines = 4
+
+/**
+ * The current value on the right of a row. Capped in width so a long value wraps on its own instead of
+ * squeezing the title next to it.
+ */
+@Composable
+internal fun GroupedValue(value: String) {
+    Text(
+        value,
+        style = MaterialTheme.typography.bodyLarge,
+        color = ink(0.5f),
+        textAlign = TextAlign.End,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.widthIn(max = 132.dp),
+    )
+}
+
 @Composable
 fun GroupedRow(
     title: String,
@@ -191,13 +233,14 @@ fun GroupedRow(
         }
         Spacer(Modifier.width(GroupedIconGap))
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = tone, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = tone, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) {
+                // Explanations are the point of a subtitle, so let them wrap rather than cutting them at two lines.
                 Text(
                     subtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = ink(0.55f),
-                    maxLines = 2,
+                    maxLines = SubtitleMaxLines,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 1.dp),
                 )
@@ -205,7 +248,7 @@ fun GroupedRow(
         }
         if (value != null) {
             Spacer(Modifier.width(10.dp))
-            Text(value, style = MaterialTheme.typography.bodyLarge, color = ink(0.5f), maxLines = 1)
+            GroupedValue(value)
         }
         if (trailing != null) {
             trailing()
