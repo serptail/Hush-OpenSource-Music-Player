@@ -1,20 +1,12 @@
 package com.gamut.core.network
 
-import android.content.Context
-import android.net.ConnectivityManager
 import android.util.Base64
-import android.util.Log
 import com.gamut.core.common.TextMatch
 import com.gamut.core.model.MotionCover
-import com.gamut.core.model.MotionCoverProvider
 import com.gamut.core.model.Track
-import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import okhttp3.Call
@@ -25,7 +17,6 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
@@ -37,8 +28,10 @@ import kotlin.coroutines.resumeWithException
  *
  * The public iTunes Search API never returns it, so this asks Apple Music's catalogue endpoint the way the
  * web player does, with the web player's own short-lived token (read from the page, refreshed when it
- * expires or is refused). Everything is best effort: no token, no match, no video, no network on a metered
- * connection, any failure at all -> null, and the player keeps the still cover.
+ * expires or is refused). Best effort: no token, no match or no video gives null, and the next source is tried.
+ * A network failure throws, so the caller can tell "no video" from "couldn't ask".
+ *
+ * Preferences, the metered-connection check and the answer cache all live in [MotionCoverResolver].
  *
  * This is not a documented API. If Apple changes it, this class is the only thing that needs to change.
  */
@@ -46,12 +39,9 @@ import kotlin.coroutines.resumeWithException
 class AppleMotionCoverSource
     @Inject
     constructor(
-        @ApplicationContext private val context: Context,
         @Named("apple") private val client: OkHttpClient,
-        private val prefs: MotionCoverPreferences,
-    ) : MotionCoverProvider {
+    ) : MotionCoverSource {
         private val json = Json { ignoreUnknownKeys = true }
-        private val cache = ConcurrentHashMap<String, Cached>()
         private val tokenLock = Mutex()
 
         /**
@@ -63,70 +53,66 @@ class AppleMotionCoverSource
 
         @Volatile private var token: AmpToken? = null
 
-        private data class Cached(
-            val cover: MotionCover?,
-            val expiresAtMs: Long,
-        )
+        override val name: String = "apple"
 
-        override suspend fun resolve(track: Track): MotionCover? {
-            if (!prefs.enabled.value) return null
-            val artist = TextMatch.primaryArtist(track.artist)
-            if (artist.isBlank() || track.title.isBlank()) return null
-
-            val key = "$artist|${TextMatch.norm(track.album ?: track.title)}"
-            cache[key]?.takeIf { it.expiresAtMs > now() }?.let { return it.cover }
-            // A lookup spends data; a cached answer doesn't, so this check comes after the cache.
-            if (prefs.wifiOnly.value && isMetered()) return null
-
-            return try {
-                val cover = withContext(Dispatchers.IO) { lookup(track) }
-                cache[key] = Cached(cover, now() + if (cover != null) HIT_TTL_MS else MISS_TTL_MS)
-                cover
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Not cached: a dropped connection shouldn't hide a release's video for hours.
-                Log.w(TAG, "motion cover lookup failed for ${track.title}: ${e.message}")
-                null
-            }
-        }
+        override suspend fun find(track: Track): MotionCover? = lookup(track)
 
         private suspend fun lookup(track: Track): MotionCover? {
             val storefront = storefront()
-            val album = track.album?.takeIf { it.isNotBlank() }
+            val artist = cleanSearchTerm(track.artist)
+            val album = track.album?.let(::cleanSearchTerm)?.takeIf { it.isNotBlank() }
 
-            val albums: List<AmpAlbum> =
-                if (album != null) {
+            if (album != null) {
+                val albums =
                     parseSearchAlbums(
                         amp(
                             "/v1/catalog/$storefront/search",
-                            "term" to "${track.artist} $album",
+                            "term" to "$artist $album",
                             "types" to "albums",
-                            "limit" to "5",
+                            "limit" to "10",
                             "extend" to "editorialVideo",
                         ),
                     )
-                } else {
-                    // No album on the track (e.g. a video-sourced song): find the song, then its album.
-                    val songs =
-                        parseSearchSongs(
-                            amp(
-                                "/v1/catalog/$storefront/search",
-                                "term" to "${track.artist} ${track.title}",
-                                "types" to "songs",
-                                "limit" to "5",
-                                "include" to "albums",
-                            ),
-                        )
-                    val albumId =
-                        songs.firstOrNull { songMatches(track, it) }?.albumId ?: return null
-                    return fetchAlbum(storefront, albumId)?.toMotionCover()
+                // Not "the first album with this name": a single and the album it came from share a name, and
+                // only one of them usually carries the loop. Try the real matches, best first.
+                val ranked =
+                    rankAlbumCandidates(
+                        wantedAlbum = album,
+                        wantedArtist = track.artist,
+                        candidates = albums,
+                        name = { it.name },
+                        artists = { listOf(it.artist) },
+                        hasVideo = { it.motionUrl != null },
+                    )
+                for (candidate in ranked.take(MAX_ALBUMS_TRIED)) {
+                    candidate.toMotionCover()?.let { return it }
+                    // The search response doesn't always carry the video; the album endpoint does.
+                    fetchAlbum(storefront, candidate.id)?.toMotionCover()?.let { return it }
                 }
+                return null
+            }
 
-            val best = albums.firstOrNull { albumMatches(album, track.artist, it) } ?: return null
-            best.toMotionCover()?.let { return it }
-            // The search response doesn't always carry the video; the album endpoint does.
-            return fetchAlbum(storefront, best.id)?.toMotionCover()
+            // No album on the track (e.g. a video-sourced song): find the song, then the album it sits on.
+            val songs =
+                parseSearchSongs(
+                    amp(
+                        "/v1/catalog/$storefront/search",
+                        "term" to "$artist ${cleanSearchTerm(track.title)}",
+                        "types" to "songs",
+                        "limit" to "10",
+                        "include" to "albums",
+                    ),
+                )
+            val albumIds =
+                songs
+                    .filter { songMatches(track, it) }
+                    .mapNotNull { it.albumId }
+                    .filterNot { it.startsWith("pl.") } // a playlist's loop belongs to the playlist, not this song
+                    .distinct()
+            for (id in albumIds.take(MAX_ALBUMS_TRIED)) {
+                fetchAlbum(storefront, id)?.toMotionCover()?.let { return it }
+            }
+            return null
         }
 
         private suspend fun fetchAlbum(
@@ -208,20 +194,15 @@ class AppleMotionCoverSource
                 .lowercase(Locale.ROOT)
                 .takeIf { it.length == 2 } ?: "us"
 
-        private fun isMetered(): Boolean =
-            context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: false
-
         private fun now() = System.currentTimeMillis()
 
         private fun nowSeconds() = now() / 1_000L
 
         private companion object {
-            const val TAG = "GamutMotionCover"
+            const val MAX_ALBUMS_TRIED = 3
             const val AMP_BASE = "https://amp-api.music.apple.com"
             const val WEB_ORIGIN = "https://music.apple.com"
             const val WEB_USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Mobile Safari/537.36"
-            const val HIT_TTL_MS = 24L * 60 * 60 * 1000
-            const val MISS_TTL_MS = 6L * 60 * 60 * 1000
             const val MAX_SCRIPTS = 5
             val SCRIPT_SRC = Regex("""<script\b[^>]*\bsrc=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
         }
@@ -235,13 +216,7 @@ internal fun albumMatches(
     trackAlbum: String?,
     trackArtist: String,
     candidate: AmpAlbum,
-): Boolean {
-    val wanted = albumKey(trackAlbum.orEmpty())
-    val got = albumKey(candidate.name)
-    if (wanted.length < 2 || got.length < 2) return false
-    val nameOk = wanted == got || wanted.startsWith(got) || got.startsWith(wanted)
-    return nameOk && artistMatches(trackArtist, candidate.artist)
-}
+): Boolean = albumNameMatches(trackAlbum, candidate.name) && artistMatches(trackArtist, candidate.artist)
 
 internal fun songMatches(
     track: Track,
@@ -253,23 +228,7 @@ internal fun songMatches(
         artistMatches(track.artist, song.artist)
 }
 
-private fun artistMatches(
-    wantedArtist: String,
-    candidateArtist: String,
-): Boolean {
-    val wanted = TextMatch.primaryArtist(wantedArtist)
-    val got = TextMatch.norm(candidateArtist)
-    return wanted.isNotBlank() && got.isNotBlank() && (got.contains(wanted) || wanted.contains(got))
-}
-
-private fun albumKey(name: String): String =
-    TextMatch
-        .norm(name)
-        .removeSuffix(" single")
-        .removeSuffix(" ep")
-        .trim()
-
-private suspend fun Call.await(): Response =
+internal suspend fun Call.await(): Response =
     suspendCancellableCoroutine { cont ->
         cont.invokeOnCancellation { runCatching { cancel() } }
         enqueue(

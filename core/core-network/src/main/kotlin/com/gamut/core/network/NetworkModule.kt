@@ -82,6 +82,12 @@ object NetworkModule {
         @Named("catalog-cache") cache: Cache,
     ): OkHttpClient = baseClient().newBuilder().cached(cache).build()
 
+    // Search answers are cheap and regional; no shared cache, so a result never outlives the resolver's own TTL.
+    @Provides
+    @Singleton
+    @Named("tidal")
+    fun tidalClient(): OkHttpClient = baseClient()
+
     @Provides
     @Singleton
     @Named("billboard")
