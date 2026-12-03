@@ -88,6 +88,12 @@ object NetworkModule {
     @Named("tidal")
     fun tidalClient(): OkHttpClient = baseClient()
 
+    // One small file, held in memory by the source for half an hour; an HTTP cache on top would only add a second TTL.
+    @Provides
+    @Singleton
+    @Named("community")
+    fun communityClient(): OkHttpClient = baseClient()
+
     @Provides
     @Singleton
     @Named("billboard")

@@ -79,6 +79,16 @@ internal fun <T> rankAlbumCandidates(
             ),
         )
 
+private val TITLE_FEATURING =
+    Regex("""\s*[(\[]\s*(?:feat|ft|featuring|with)\b[^)\]]*[)\]]""", RegexOption.IGNORE_CASE)
+
+/**
+ * A track title reduced for comparing with a catalogue's. Players tag "Starboy (feat. Daft Punk)" where Tidal and
+ * Apple file the song as "Starboy" and credit the guest on the artist line, so an exact comparison of the two
+ * would never agree. Only the featured credit is dropped; "(Remix)" and "(Live)" still tell recordings apart.
+ */
+internal fun titleKey(title: String): String = TextMatch.norm(title.replace(TITLE_FEATURING, " "))
+
 private val SEARCH_NOISE =
     Regex(
         """\[[^]]*]|\((?:official|lyrics?|audio|video|visualizer|hd|hq)[^)]*\)|\s+-\s+topic$""",

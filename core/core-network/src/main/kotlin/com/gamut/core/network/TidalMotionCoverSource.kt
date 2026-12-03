@@ -1,6 +1,6 @@
 package com.gamut.core.network
 
-import com.gamut.core.common.TextMatch
+import android.util.Log
 import com.gamut.core.model.MotionCover
 import com.gamut.core.model.Track
 import kotlinx.serialization.json.Json
@@ -12,6 +12,7 @@ import kotlinx.serialization.json.contentOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.IOException
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Named
@@ -66,14 +67,23 @@ class TidalMotionCoverSource
             album: String,
         ): MotionCover? {
             val albums = parseTidalAlbums(search("$artist $album", "ALBUMS"))
-            return rankAlbumCandidates(
-                wantedAlbum = album,
-                wantedArtist = track.artist,
-                candidates = albums,
-                name = { it.title },
-                artists = { it.artists },
-                hasVideo = { tidalVideoUrl(it.videoCover) != null },
-            ).firstNotNullOfOrNull { tidalVideoUrl(it.videoCover) }
+            val ranked =
+                rankAlbumCandidates(
+                    wantedAlbum = album,
+                    wantedArtist = track.artist,
+                    candidates = albums,
+                    name = { it.title },
+                    artists = { it.artists },
+                    hasVideo = { tidalVideoUrl(it.videoCover) != null },
+                )
+            val withCover = ranked.count { tidalVideoUrl(it.videoCover) != null }
+            Log.d(TAG, "tidal albums for \"$artist $album\": ${albums.size} results, ${ranked.size} match, $withCover with a cover")
+            if (albums.isNotEmpty() && ranked.isEmpty()) {
+                // The usual reason for a miss that should have been a hit: what Tidal calls the release.
+                Log.d(TAG, "tidal saw only: " + albums.joinToString { it.describe() })
+            }
+            return ranked
+                .firstNotNullOfOrNull { tidalVideoUrl(it.videoCover) }
                 ?.let { MotionCover(videoUrl = it) }
         }
 
@@ -83,10 +93,15 @@ class TidalMotionCoverSource
         ): MotionCover? {
             val title = cleanSearchTerm(track.title)
             val tracks = parseTidalTracks(search("$artist $title", "TRACKS"))
-            val wantedTitle = TextMatch.norm(title)
-            return tracks
+            val wantedTitle = titleKey(title)
+            val matching = tracks.filter { titleKey(it.title) == wantedTitle && artistMatchesAny(track.artist, it.artists) }
+            val withCover = matching.count { tidalVideoUrl(it.album?.videoCover) != null }
+            Log.d(TAG, "tidal tracks for \"$artist $title\": ${tracks.size} results, ${matching.size} match, $withCover with a cover")
+            if (tracks.isNotEmpty() && matching.isEmpty()) {
+                Log.d(TAG, "tidal saw only: " + tracks.joinToString { "\"${it.title}\" by ${it.artists.joinToString("/")}" })
+            }
+            return matching
                 .asSequence()
-                .filter { TextMatch.norm(it.title) == wantedTitle && artistMatchesAny(track.artist, it.artists) }
                 .mapNotNull { tidalVideoUrl(it.album?.videoCover) }
                 .firstOrNull()
                 ?.let { MotionCover(videoUrl = it) }
@@ -112,12 +127,18 @@ class TidalMotionCoverSource
                     .header("X-Tidal-Token", EMBED_TOKEN)
                     .header("User-Agent", USER_AGENT)
                     .build()
-            val body = client.newCall(request).await().use { if (it.isSuccessful) it.body?.string() else null }
+            val body =
+                client.newCall(request).await().use {
+                    // Not "no cover": the caller must not cache a refused request as an answer.
+                    if (!it.isSuccessful) throw IOException("tidal $type search answered HTTP ${it.code}")
+                    it.body?.string()
+                }
             // An answer that isn't JSON is "nothing here", not a failure worth retrying on every track.
             return body?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
         }
 
         private companion object {
+            const val TAG = "GamutMotionCover"
             const val SEARCH = "https://api.tidal.com/v1/search"
 
             /** The read-only token Tidal's public embed player ships. */
@@ -133,6 +154,8 @@ internal data class TidalAlbum(
     val artists: List<String>,
     val videoCover: String?,
 )
+
+private fun TidalAlbum.describe(): String = "\"$title\" by ${artists.joinToString("/")} cover=${videoCover != null}"
 
 /** A track hit: its credits, and the album it sits on (which is where the cover lives). */
 internal data class TidalTrack(
