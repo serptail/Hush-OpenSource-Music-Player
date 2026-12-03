@@ -80,9 +80,9 @@ import com.gamut.feature.playerui.components.youtubeThumbCandidates
 import kotlinx.coroutines.delay
 import com.gamut.core.model.RepeatMode as PlaybackRepeatMode
 
-// The cover art dissolves over this share of its height, ending where the title starts. The long
-// run lets it melt through the blur levels in StyledBackdrop instead of ending at a hard edge.
-private const val COVER_FADE_FRACTION = 0.42f
+// The cover art dissolves over the same share of its height as the Immersive banner (opaque for the first quarter,
+// gone at the title). The long run lets it melt through the blur levels in StyledBackdrop into the colour glow.
+private const val COVER_FADE_FRACTION = BANNER_FADE_FRACTION
 private val COVER_FADE_MIN = 96.dp
 
 // Auris's playerInkGlow over white ink: a soft dark halo behind chrome text so it keeps an edge
@@ -91,13 +91,6 @@ private val COVER_FADE_MIN = 96.dp
 private const val BACKDROP_STRENGTH = 1f
 
 private val HeaderInkShadow = Shadow(color = Color.Black.copy(alpha = 0.30f), blurRadius = 9f)
-
-private fun smootherStep(t: Float): Float {
-    val x = t.coerceIn(0f, 1f)
-    return x * x * x * (x * (x * 6f - 15f) + 10f)
-}
-
-private const val FADE_CURVE_STOPS = 16
 
 private val StyledTitleStyle: TextStyle
     @Composable get() = MaterialTheme.typography.titleLarge.copy(letterSpacing = (-0.2).sp)
@@ -150,6 +143,8 @@ internal fun StyledPlayerLayer(
     coverFocus: FocusRequester,
     extras: @Composable () -> Unit,
     highlight: Color,
+    /** The track's Amplituda envelope; the progress bar swells into it while it is held. */
+    waveform: FloatArray = FloatArray(0),
     /** The release's looping video; plays in the banner over the still. Null keeps the still. */
     motion: MotionCover? = null,
 ) {
@@ -197,6 +192,8 @@ internal fun StyledPlayerLayer(
             volumeHud = volumeHud,
             coverFocus = coverFocus,
             extras = extras,
+            highlight = highlight,
+            waveform = waveform,
             motion = motion,
         )
         return
@@ -205,6 +202,8 @@ internal fun StyledPlayerLayer(
     // The cover style blurs the exact image the banner shows so the two line up pixel for pixel.
     val backdropBlur = rememberArtworkBlurSet(if (style == PlayerStyle.Cover) bannerModel else blurArt, prepare = true)
     val lyricsBackdropImage = rememberFullArtworkBlurImage(blurArt, prepare = active)
+    // The Cover style melts into the same animated glow as Immersive, coloured by Sekai's palette extraction.
+    val glow = if (style == PlayerStyle.Cover) rememberImmersiveGlow(blurArt ?: rawArt, motionActive = motion != null) else null
     val density = LocalDensity.current
     val gutter = adaptiveGutter(AdaptiveLayout.PlayerMaxWidth)
     val edge = 24.dp + gutter
@@ -247,7 +246,7 @@ internal fun StyledPlayerLayer(
                 fallbackBanner
             }
         val bannerPx = with(density) { bannerHeight.toPx() }
-        val coverFade = (bannerHeight * COVER_FADE_FRACTION).coerceAtLeast(COVER_FADE_MIN).coerceAtMost(bannerHeight / 2)
+        val coverFade = (bannerHeight * COVER_FADE_FRACTION).coerceAtLeast(COVER_FADE_MIN).coerceAtMost(bannerHeight)
         val coverFadePx = with(density) { coverFade.toPx() }
         val screenPx = with(density) { height.toPx() }
         val scrollPx = remember(scroll) { { scroll.value.toFloat() } }
@@ -259,6 +258,8 @@ internal fun StyledPlayerLayer(
                 artPx = if (cover) bannerPx else screenPx,
                 fadePx = if (cover) coverFadePx else screenPx,
                 scroll = scrollPx,
+                glow = glow,
+                glowPlaying = isPlaying && active,
             )
         }
         if (lyricsBackdrop && blurArt != null) {
@@ -434,7 +435,7 @@ internal fun StyledPlayerLayer(
                             }
                         }
                     }
-                    MeshScrubber(progress = progress, onScrub = onScrub, onSeekFraction = onSeekFraction)
+                    MeshScrubber(progress = progress, onScrub = onScrub, onSeekFraction = onSeekFraction, waveform = waveform)
                     Box(Modifier.padding(top = 2.dp)) { TimeRow(positionMs, durationMs) }
                     MeshTransport(
                         isPlaying = isPlaying,
@@ -534,13 +535,6 @@ private fun CoverBanner(
 ) {
     val model = remember(url) { coverBannerModel(url) }
     var motionFailed by remember(motion?.videoUrl) { mutableStateOf(false) }
-    val curve =
-        remember {
-            Array(FADE_CURVE_STOPS + 1) { i ->
-                val t = i / FADE_CURVE_STOPS.toFloat()
-                t to Color.Black.copy(alpha = 1f - smootherStep(t))
-            }
-        }
     Box(
         modifier
             .fillMaxWidth()
@@ -550,15 +544,8 @@ private fun CoverBanner(
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithContent {
                 drawContent()
-                drawRect(
-                    brush =
-                        Brush.verticalGradient(
-                            colorStops = curve,
-                            startY = size.height - fade.toPx(),
-                            endY = size.height,
-                        ),
-                    blendMode = BlendMode.DstIn,
-                )
+                // The Immersive banner's own mask: opaque for the first quarter, then a long tail into the glow.
+                drawRect(brush = Brush.verticalGradient(colorStops = BannerMask), blendMode = BlendMode.DstIn)
             },
     ) {
         if (model != null) {

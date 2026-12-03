@@ -112,7 +112,12 @@ internal fun StyledBackdrop(
     fadePx: Float,
     scroll: () -> Float,
     modifier: Modifier = Modifier,
+    glow: List<Color>? = null,
+    glowPlaying: Boolean = false,
 ) {
+    // Cover geometry with glow colours is the Immersive fade: the art melts through the blur levels into the
+    // slow colour glow instead of settling into a flat dark tint.
+    val glowFade = coverGeometry && glow != null
     var shown by remember { mutableStateOf(blur) }
     var incoming by remember { mutableStateOf<ArtworkBlurSet?>(null) }
     val fade = remember { Animatable(0f) }
@@ -131,7 +136,8 @@ internal fun StyledBackdrop(
 
     // The source sits outside the floor colour so the haze glass samples the finished picture.
     Box(modifier.fillMaxSize().acrylicSource().background(BackdropFloor)) {
-        shown?.let { BackdropLayers(it, coverGeometry, artPx, fadePx, scroll) }
+        if (glowFade && glow != null) ImmersiveGlow(colors = glow, isPlaying = glowPlaying)
+        shown?.let { BackdropLayers(it, coverGeometry, artPx, fadePx, scroll, glowFade = glowFade) }
         incoming?.let {
             BackdropLayers(
                 set = it,
@@ -139,6 +145,7 @@ internal fun StyledBackdrop(
                 artPx = artPx,
                 fadePx = fadePx,
                 scroll = scroll,
+                glowFade = glowFade,
                 modifier = Modifier.graphicsLayer { alpha = fade.value },
             )
         }
@@ -153,6 +160,7 @@ private fun BackdropLayers(
     fadePx: Float,
     scroll: () -> Float,
     modifier: Modifier = Modifier,
+    glowFade: Boolean = false,
 ) {
     // Where each blur level is fully present and where it has fully dissolved, measured down the
     // fade zone (0 = where the sharp cover starts to dissolve, 1 = where it is gone).
@@ -162,7 +170,18 @@ private fun BackdropLayers(
     val medium = if (cover) 0.6f to 1f else 0.15f to 0.8f
 
     Box(modifier.fillMaxSize()) {
-        Canvas(Modifier.fillMaxSize()) { drawBase(set, cover, artPx, scroll()) }
+        if (glowFade) {
+            // The heaviest blur dissolves over the same zone, so the glow behind it takes over with no edge.
+            BlurBand(
+                image = set.heavy,
+                heightPx = artPx,
+                maskStartPx = zoneStart,
+                maskEndPx = zoneStart + zoneLength,
+                scroll = scroll,
+            )
+        } else {
+            Canvas(Modifier.fillMaxSize()) { drawBase(set, cover, artPx, scroll()) }
+        }
         BlurBand(
             image = set.medium,
             heightPx = artPx,
@@ -177,7 +196,7 @@ private fun BackdropLayers(
             maskEndPx = zoneStart + zoneLength * soft.second,
             scroll = if (cover) scroll else NoScroll,
         )
-        Canvas(Modifier.fillMaxSize()) { drawScrim(set) }
+        Canvas(Modifier.fillMaxSize()) { drawScrim(set, veil = !glowFade) }
     }
 }
 
@@ -250,17 +269,23 @@ private fun DrawScope.drawBase(
     }
 }
 
-private fun DrawScope.drawScrim(set: ArtworkBlurSet) {
+private fun DrawScope.drawScrim(
+    set: ArtworkBlurSet,
+    veil: Boolean = true,
+) {
     val seam = set.tint
     // 1. The colour veil: clear over the top of the blurred cover, rising to 70% of the seam tone.
-    drawRect(
-        brush =
-            Brush.verticalGradient(
-                0f to seam.copy(alpha = 0f),
-                VEIL_FROM to seam.copy(alpha = 0f),
-                1f to seam.copy(alpha = VEIL_STRENGTH),
-            ),
-    )
+    // Skipped over the glow, which already carries the colour.
+    if (veil) {
+        drawRect(
+            brush =
+                Brush.verticalGradient(
+                    0f to seam.copy(alpha = 0f),
+                    VEIL_FROM to seam.copy(alpha = 0f),
+                    1f to seam.copy(alpha = VEIL_STRENGTH),
+                ),
+        )
+    }
     // 2. The shade under the controls: clear, then a flat 24% black, just enough for white text.
     drawRect(
         brush =

@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -85,8 +86,10 @@ import com.gamut.feature.playerui.components.ArtworkPlaceholder
 import com.gamut.feature.playerui.components.DepthIcon
 import com.gamut.feature.playerui.components.MotionCoverLayer
 import com.gamut.feature.playerui.components.PlayerSpinner
+import com.gamut.feature.playerui.components.barHeights
 import com.gamut.feature.playerui.components.bounceTap
 import com.gamut.feature.playerui.components.coverArtCandidates
+import com.gamut.feature.playerui.components.shapeWaveform
 import com.gamut.feature.playerui.components.youtubeThumbCandidates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -541,6 +544,18 @@ private val ScrubberRestHeight = 5.dp
 private val ScrubberActiveHeight = 11.dp
 private val ScrubberHitHeight = 32.dp
 
+// The Amplituda bars drawn while the bar is held, same rhythm as the Classic ring.
+private val ScrubWaveBarWidth = 2.2.dp
+private val ScrubWaveBarPitch = 3.dp
+private val ScrubWaveMinLength = 2.dp
+private val NoScrubWaveform = FloatArray(0)
+
+private class ScrubWaveCache {
+    var wave: FloatArray? = null
+    var count = 0
+    var amps = FloatArray(0)
+}
+
 @Composable
 internal fun MeshScrubber(
     progress: () -> Float,
@@ -553,6 +568,8 @@ internal fun MeshScrubber(
     hitHeight: Dp = ScrubberHitHeight,
     trackColor: Color = Color.White.copy(alpha = 0.28f),
     fillColor: Color = Color.White.copy(alpha = 0.92f),
+    /** The track's Amplituda envelope. While the bar is held it swells into waveform bars, like the Classic ring. */
+    waveform: FloatArray = NoScrubWaveform,
 ) {
     val currentProgress by rememberUpdatedState(progress)
     val currentScrub by rememberUpdatedState(onScrub)
@@ -566,6 +583,15 @@ internal fun MeshScrubber(
         animationSpec = tween(180),
         label = "mesh-scrubber-thickness",
     )
+    val shaped = remember(waveform) { shapeWaveform(waveform) }
+    // Same bar as the ring: it needs a stretch of real samples before it is worth showing.
+    val hasWave = remember(waveform) { waveform.indexOfLast { it > 0f } >= 7 }
+    val reveal by animateFloatAsState(
+        targetValue = if (active && hasWave) 1f else 0f,
+        animationSpec = tween(180),
+        label = "mesh-scrubber-wave",
+    )
+    val waveCache = remember { ScrubWaveCache() }
 
     Box(
         modifier
@@ -627,12 +653,50 @@ internal fun MeshScrubber(
             val h = thickness.toPx()
             val top = (size.height - h) / 2f
             val radius = CornerRadius(h / 2f)
-            drawRoundRect(trackColor, Offset(0f, top), Size(size.width, h), radius)
             val fraction = currentProgress().coerceIn(0f, 1f)
+            val lineAlpha = 1f - 0.85f * reveal
+            drawRoundRect(trackColor, Offset(0f, top), Size(size.width, h), radius, alpha = lineAlpha)
             if (fraction > 0f) {
                 clipRect(right = size.width * fraction) {
-                    drawRoundRect(fillColor, Offset(0f, top), Size(size.width, h), radius)
+                    drawRoundRect(fillColor, Offset(0f, top), Size(size.width, h), radius, alpha = lineAlpha)
                 }
+            }
+            if (reveal > 0.01f) {
+                val pitch = ScrubWaveBarPitch.toPx()
+                val count = (size.width / pitch).toInt().coerceAtLeast(1)
+                if (waveCache.wave !== shaped || waveCache.count != count) {
+                    waveCache.amps = barHeights(shaped, count)
+                    waveCache.wave = shaped
+                    waveCache.count = count
+                }
+                val barW = ScrubWaveBarWidth.toPx()
+                val minLen = ScrubWaveMinLength.toPx()
+                val maxLen = size.height
+                val unplayed = trackColor.copy(alpha = (trackColor.alpha * 1.6f).coerceAtMost(1f))
+                val cy = size.height / 2f
+                for (i in 0 until count) {
+                    val f = (i + 0.5f) / count
+                    val len = (minLen + (maxLen - minLen) * waveCache.amps[i]) * reveal
+                    val x = size.width * f
+                    drawLine(
+                        color = if (f <= fraction) fillColor else unplayed,
+                        start = Offset(x, cy - len / 2f),
+                        end = Offset(x, cy + len / 2f),
+                        strokeWidth = barW,
+                        cap = StrokeCap.Round,
+                        alpha = reveal,
+                    )
+                }
+                // A playhead tick, since the fill itself is faint while the bars are out.
+                val headX = size.width * fraction
+                drawLine(
+                    color = fillColor,
+                    start = Offset(headX, cy - maxLen / 2f * reveal),
+                    end = Offset(headX, cy + maxLen / 2f * reveal),
+                    strokeWidth = barW,
+                    cap = StrokeCap.Round,
+                    alpha = reveal,
+                )
             }
         }
     }
