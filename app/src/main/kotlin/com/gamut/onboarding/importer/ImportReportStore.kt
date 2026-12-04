@@ -13,6 +13,10 @@ data class ImportReport(
     val requested: Int,
     val added: Int,
     val missed: List<MissedTrack>,
+    /** Songs that matched one already in the playlist, so they were skipped. */
+    val repeated: Int = 0,
+    /** Entries the source listed that could not be read as songs. */
+    val unavailable: Int = 0,
 )
 
 /**
@@ -33,7 +37,7 @@ class ImportReportStore
         ) {
             val missed = JSONArray()
             report.missed.take(MAX_SAVED).forEach {
-                missed.put(JSONObject().put("t", it.title).put("a", it.artist))
+                missed.put(JSONObject().put("t", it.title).put("a", it.artist).put("r", it.reason.name))
             }
             val json =
                 JSONObject()
@@ -42,6 +46,8 @@ class ImportReportStore
                     .put("added", report.added)
                     .put("missed", missed)
                     .put("missedTotal", report.missed.size)
+                    .put("repeated", report.repeated)
+                    .put("unavailable", report.unavailable)
             prefs.edit().putString(key(playlistId), json.toString()).apply()
         }
 
@@ -57,8 +63,14 @@ class ImportReportStore
                     missed =
                         List(list.length()) { i ->
                             val o = list.getJSONObject(i)
-                            MissedTrack(o.getString("t"), o.optString("a"))
+                            MissedTrack(
+                                title = o.getString("t"),
+                                artist = o.optString("a"),
+                                reason = MissReason.entries.firstOrNull { it.name == o.optString("r") } ?: MissReason.NotFound,
+                            )
                         },
+                    repeated = json.optInt("repeated", 0),
+                    unavailable = json.optInt("unavailable", 0),
                 )
             }.getOrNull()
         }

@@ -31,11 +31,12 @@ import androidx.compose.ui.unit.dp
 import com.gamut.core.designsystem.bounceOnTouch
 import com.gamut.core.designsystem.ink
 
-/** A song an import could not find a match for. */
+/** A song an import could not find a match for. [unchecked] is true when the search itself failed, so it may well exist. */
 data class MissingSongUi(
     val title: String,
     val artist: String,
     val playlist: String? = null,
+    val unchecked: Boolean = false,
 )
 
 /** What happened when one playlist was imported. Shown the first time the playlist is opened. */
@@ -44,6 +45,10 @@ data class ImportSummaryUi(
     val requested: Int,
     val added: Int,
     val missing: List<MissingSongUi>,
+    /** Songs skipped because the playlist already had them. */
+    val repeated: Int = 0,
+    /** Entries the source listed that couldn't be read as songs. */
+    val unavailable: Int = 0,
 )
 
 private const val MISSING_LIST_LIMIT = 80
@@ -126,14 +131,19 @@ fun ImportSummaryCard(
                 Text(
                     buildString {
                         append(summary.source?.label()?.let { "From $it. " } ?: "")
+                        val unchecked = summary.missing.count { it.unchecked }
+                        val notFound = failed - unchecked
                         append(
-                            when (failed) {
-                                0 -> "Everything was found."
-                                1 -> "1 song wasn\u2019t found."
-                                else -> "$failed songs weren\u2019t found."
+                            when (notFound) {
+                                0 -> if (unchecked == 0) "Everything was found. " else ""
+                                1 -> "1 song wasn\u2019t found. "
+                                else -> "$notFound songs weren\u2019t found. "
                             },
                         )
-                    },
+                        if (unchecked > 0) append("$unchecked couldn\u2019t be checked, so try importing again. ")
+                        if (summary.repeated > 0) append("${summary.repeated} repeats skipped. ")
+                        if (summary.unavailable > 0) append("${summary.unavailable} unavailable at the source.")
+                    }.trim(),
                     style = MaterialTheme.typography.bodySmall,
                     color = ink(0.6f),
                     modifier = Modifier.padding(top = 2.dp),

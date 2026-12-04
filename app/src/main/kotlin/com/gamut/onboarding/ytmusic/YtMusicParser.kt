@@ -6,6 +6,8 @@ object YtMusicParser {
     data class TrackPage(
         val tracks: List<ImportTrack>,
         val continuation: String?,
+        /** Rows YouTube Music listed that could not become a song: unavailable (greyed-out) or unreadable ones. */
+        val skipped: Int = 0,
     )
 
     data class PlaylistRef(
@@ -26,12 +28,18 @@ object YtMusicParser {
                 ?: root.obj("continuationContents")
         val rows = collect(scope ?: root, "musicResponsiveListItemRenderer")
         val seen = HashSet<String>()
+        var skipped = 0
         val tracks =
             rows.mapNotNull { row ->
-                val parsed = parseRow(row) ?: return@mapNotNull null
+                val parsed =
+                    parseRow(row) ?: run {
+                        if (isSong(row)) skipped++
+                        return@mapNotNull null
+                    }
+                // The same video listed twice in a playlist is one song to import.
                 if (parsed.first in seen) null else parsed.also { seen += it.first }.second
             }
-        return TrackPage(tracks, scope?.let(::continuationToken))
+        return TrackPage(tracks, scope?.let(::continuationToken), skipped)
     }
 
     fun parsePlaylistTitle(root: Any?): String? {
@@ -73,6 +81,9 @@ object YtMusicParser {
         }
         return PlaylistPage(out.values.toList(), continuationToken(root))
     }
+
+    /** True for rows that are playlist entries a person would count as songs, so a dropped one can be reported. */
+    private fun isSong(row: Map<*, *>): Boolean = row.arr("flexColumns") != null && findString(row, "musicVideoType") != "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
 
     private fun parseRow(row: Map<*, *>): Pair<String, ImportTrack>? {
         if (row.str("musicItemRendererDisplayPolicy")?.contains("GREY_OUT") == true) return null

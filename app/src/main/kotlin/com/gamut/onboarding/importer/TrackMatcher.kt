@@ -76,6 +76,32 @@ object TrackMatcher {
         target: Target,
     ): MatchSong? = ranked(candidates, target).firstOrNull()
 
+    /**
+     * For songs whose artist credit differs between catalogs ("Lil Surf Archive" in one, "SaintJacc" in another).
+     * The artist can't vouch for the match, so everything else has to: the same title and version, a near-identical
+     * length (which must be known on both sides), and a title long enough that a coincidence is unlikely.
+     */
+    fun bestByTitleAndLength(
+        candidates: List<MatchSong>,
+        target: Target,
+        toleranceSec: Int = LENIENT_DURATION_SEC,
+    ): MatchSong? {
+        val wantedLength = target.durationSec ?: return null
+        val wanted = parseTitle(target.title, target.artist)
+        if (wanted.core.length < LENIENT_MIN_TITLE) return null
+        return candidates
+            .mapNotNull { candidate ->
+                val got = parseTitle(candidate.title, candidate.artist)
+                if (got.core != wanted.core || got.versions != wanted.versions) return@mapNotNull null
+                val length = secondsOf(candidate.durationText) ?: return@mapNotNull null
+                val drift = abs(length - wantedLength)
+                if (drift > toleranceSec) return@mapNotNull null
+                explicitScore(target.isExplicit, candidate.isExplicit) ?: return@mapNotNull null
+                candidate to drift
+            }.minByOrNull { it.second }
+            ?.first
+    }
+
     fun bestOfficialAudioForVideo(
         candidates: List<MatchSong>,
         target: Target,
@@ -558,6 +584,8 @@ object TrackMatcher {
     private const val CONTEXT_SHARED = 20
 
     private const val DURATION_TIGHT_SEC = 3
+    private const val LENIENT_DURATION_SEC = 3
+    private const val LENIENT_MIN_TITLE = 4
 
     const val DURATION_LIMIT_SEC = 30
 

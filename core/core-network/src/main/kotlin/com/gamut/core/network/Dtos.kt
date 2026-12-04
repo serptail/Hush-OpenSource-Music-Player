@@ -155,6 +155,15 @@ data class DeezerPlaylistDto(
 @Serializable
 data class DeezerTrackResponse(
     val data: List<DeezerTrackDto> = emptyList(),
+    /** Deezer reports quota and overload problems as a normal 200 response carrying this object, with no `data`. */
+    val error: DeezerErrorDto? = null,
+)
+
+@Serializable
+data class DeezerErrorDto(
+    val type: String? = null,
+    val message: String? = null,
+    val code: Int? = null,
 )
 
 @Serializable
