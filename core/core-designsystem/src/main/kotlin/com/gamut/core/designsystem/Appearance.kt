@@ -32,6 +32,9 @@ data class AppearanceSettings(
     /** Swipe for volume and double-tap to skip on the player screen. */
     val playerGestures: Boolean = true,
 ) {
+    /** True once an accent other than the default graphite has been picked. */
+    val hasAccent: Boolean get() = preset != "graphite"
+
     val effectiveMode: AppThemeMode get() = if (mode == AppThemeMode.Auto && !adaptive) AppThemeMode.System else mode
 
     fun resolvedDark(systemDark: Boolean): Boolean? =
@@ -48,6 +51,8 @@ data class AppearanceSettings(
         val dark = resolvedDark(systemDark)
         return when {
             !adaptive -> staticPalette(dark ?: systemDark)
+            // Adaptive with a chosen accent: that accent is the resting look while nothing is playing.
+            hasAccent -> staticPalette(dark != false)
             dark == false -> CoverPalette.NeutralLight
             else -> CoverPalette.Neutral
         }
@@ -132,6 +137,18 @@ object AppColorPresets {
     fun byId(id: String): AppColorPreset = all.firstOrNull { it.id == id } ?: all[0]
 }
 
+/**
+ * The fill for anything that is "on" or selected: switches, checks, sliders, chosen chips. It is the accent the person
+ * picked, or the usual near-white/near-black ink when they haven't picked one.
+ */
+@Composable
+fun controlOn(): Color {
+    val appearance = LocalAppearance.current
+    if (!appearance.hasAccent) return ink(0.95f)
+    val preset = AppColorPresets.byId(appearance.preset)
+    return (if (LocalCoverPalette.current.isLight) preset.light else preset.dark).accent
+}
+
 @Composable
 fun rememberAppPalette(
     artUrl: String?,
@@ -140,7 +157,11 @@ fun rememberAppPalette(
     val systemDark = isSystemInDarkTheme()
     val dark = settings.resolvedDark(systemDark)
     val cover = rememberCoverPalette(if (settings.adaptive) artUrl else null, forceLight = dark?.not())
-    return if (settings.adaptive) cover else settings.staticPalette(dark ?: systemDark)
+    return when {
+        !settings.adaptive -> settings.staticPalette(dark ?: systemDark)
+        artUrl == null && settings.hasAccent -> settings.neutralPalette(systemDark)
+        else -> cover
+    }
 }
 
 @Composable

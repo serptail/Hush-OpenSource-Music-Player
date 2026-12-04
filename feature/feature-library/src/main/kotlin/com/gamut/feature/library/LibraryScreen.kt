@@ -1,6 +1,7 @@
 package com.gamut.feature.library
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -133,6 +134,8 @@ sealed interface ImportProgressUi {
         val detail: String?,
         val isError: Boolean,
         override val source: ImportSourceUi? = null,
+        /** Songs that couldn't be matched, so the bubble can offer to show which. */
+        val missing: List<MissingSongUi> = emptyList(),
     ) : ImportProgressUi
 }
 
@@ -513,24 +516,38 @@ private fun ImportProgressCard(
             }
 
             is ImportProgressUi.Finished -> {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ImportSourceLogo(state.source)
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            state.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (state.isError) MaterialTheme.colorScheme.error else TextPrimary,
-                        )
-                        state.detail?.let {
+                var showMissing by rememberSaveable { mutableStateOf(false) }
+                Column(Modifier.animateContentSize()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ImportSourceLogo(state.source)
+                        Column(Modifier.weight(1f)) {
                             Text(
-                                it,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                                modifier = Modifier.padding(top = 2.dp),
+                                state.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (state.isError) MaterialTheme.colorScheme.error else TextPrimary,
                             )
+                            state.detail?.let {
+                                Text(
+                                    it,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
                         }
                     }
-                    TextButton(onClick = onDismiss, modifier = Modifier.bounceOnTouch()) { Text("Dismiss", color = TextPrimary) }
+                    if (showMissing && state.missing.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        MissingSongsList(state.missing)
+                    }
+                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
+                        if (state.missing.isNotEmpty()) {
+                            TextButton(onClick = { showMissing = !showMissing }, modifier = Modifier.bounceOnTouch()) {
+                                Text(if (showMissing) "Hide" else "See which", color = TextPrimary)
+                            }
+                        }
+                        TextButton(onClick = onDismiss, modifier = Modifier.bounceOnTouch()) { Text("Dismiss", color = TextPrimary) }
+                    }
                 }
             }
         }
