@@ -30,6 +30,16 @@ class YtMusicClient(
 
     fun browse(browseId: String): Any? = post("browse", emptyMap()) { put("browseId", browseId) }
 
+    /** A YouTube Music search; [params] is the filter token (see [YtMusicSongSearch.SONGS_PARAMS]). */
+    fun search(
+        query: String,
+        params: String,
+    ): Any? =
+        post("search", emptyMap()) {
+            put("query", query)
+            put("params", params)
+        }
+
     fun continuation(token: String): Any? =
         post(
             "browse",
