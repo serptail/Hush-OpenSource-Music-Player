@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -396,7 +397,11 @@ private fun seamAndGlare(bitmap: Bitmap): Pair<Color, Float> {
     }
     val a = seamTone(left, leftN)
     val b = seamTone(right, rightN)
-    val seam = Color((a.red + b.red) / 2f, (a.green + b.green) / 2f, (a.blue + b.blue) / 2f)
+    val averaged = Color((a.red + b.red) / 2f, (a.green + b.green) / 2f, (a.blue + b.blue) / 2f)
+    // If one colour clearly makes up most of the foot of the cover (a white sleeve, a black one, a red one), the seam is
+    // that colour, not a blend of whatever else is down there; a muddy average is what read as a stray grey.
+    val major = majorityColor(bitmap, fromY = 0.6f)
+    val seam = if (major != null && major.share >= SEAM_MAJORITY_SHARE) seamTone(major.color) else averaged
     val share = bright.toFloat() / (pixels.size.coerceAtLeast(1))
     val glare = ((share - GLARE_FROM) / (GLARE_TO - GLARE_FROM)).coerceIn(0f, 1f)
     return seam to glare
@@ -405,10 +410,18 @@ private fun seamAndGlare(bitmap: Bitmap): Pair<Color, Float> {
 /** Calmer and darker than the picture, so it stays rich without ever fighting the white text over it. */
 private fun seamTone(sum: LongArray, count: Int): Color {
     val n = count.coerceAtLeast(1)
+    return seamTone(Color((sum[0] / n).toInt(), (sum[1] / n).toInt(), (sum[2] / n).toInt()))
+}
+
+private fun seamTone(base: Color): Color {
     val hsl = FloatArray(3)
-    ColorUtils.RGBToHSL((sum[0] / n).toInt(), (sum[1] / n).toInt(), (sum[2] / n).toInt(), hsl)
+    ColorUtils.colorToHSL(base.toArgb(), hsl)
+    val neutral = hsl[1] < SEAM_NEUTRAL_SATURATION
     hsl[1] = (hsl[1] * SEAM_SATURATION).coerceAtMost(SEAM_MAX_SATURATION)
-    hsl[2] = hsl[2].coerceIn(SEAM_MIN_LIGHT, SEAM_MAX_LIGHT)
+    // A white or grey cover keeps its own lightness so the fade meets the cover's edges; coloured covers stay rich and calm.
+    val minLight = if (neutral) SEAM_NEUTRAL_MIN_LIGHT else SEAM_MIN_LIGHT
+    val maxLight = if (neutral) SEAM_NEUTRAL_MAX_LIGHT else SEAM_MAX_LIGHT
+    hsl[2] = hsl[2].coerceIn(minLight, maxLight)
     return Color(ColorUtils.HSLToColor(hsl))
 }
 
@@ -450,10 +463,14 @@ private const val GLARE_LUMA = 194
 private const val GLARE_FROM = 0.35f
 private const val GLARE_TO = 0.75f
 
-private const val SEAM_MIN_LIGHT = 0.14f
-private const val SEAM_MAX_LIGHT = 0.44f
+private const val SEAM_MIN_LIGHT = 0.10f
+private const val SEAM_MAX_LIGHT = 0.50f
 private const val SEAM_SATURATION = 1.05f
 private const val SEAM_MAX_SATURATION = 0.62f
+private const val SEAM_NEUTRAL_SATURATION = 0.14f
+private const val SEAM_NEUTRAL_MAX_LIGHT = 0.90f
+private const val SEAM_NEUTRAL_MIN_LIGHT = 0.03f
+private const val SEAM_MAJORITY_SHARE = 0.22f
 
 private const val BLUR_SOURCE_PX = 160
 private const val BLUR_PASSES = 3

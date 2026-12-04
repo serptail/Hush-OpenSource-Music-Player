@@ -56,6 +56,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -159,6 +161,9 @@ internal val HeaderIcon = 27.dp
  * the avatar is drawn 2dp wider to look the same size beside it.
  */
 private val HeaderCircle = HeaderIcon * (29.992f / 32f) + 2.dp
+
+// Material's account circle fills 20 of its 24 units, so this makes its disc as wide as the Shazam ring.
+private val GuestProfileIcon = HeaderIcon * (29.992f / 32f) * (24f / 20f)
 
 internal val TextPrimary: Color
     @Composable @ReadOnlyComposable
@@ -381,14 +386,25 @@ fun SearchScreen(
                         },
                         contentAlignment = Alignment.Center,
                     ) {
-                        // Same avatar the Settings screen uses: initial when signed in, the circled user glyph as a guest.
-                        ProfileAvatar(
-                            name = profileName,
-                            seed = profileSeed,
-                            size = HeaderCircle,
-                            guestIcon = PhosphorIcons.Regular.User,
-                            image = profileImage,
-                        )
+                        if (profileSeed == null && profileImage == null) {
+                            // Guest: Material's account circle, a solid disc with the user figure cut out of it, drawn
+                            // large enough that its disc matches the Shazam button's.
+                            Icon(
+                                Icons.Rounded.AccountCircle,
+                                null,
+                                tint = ink(0.9f),
+                                modifier = Modifier.size(GuestProfileIcon),
+                            )
+                        } else {
+                            // Signed in: the same avatar the Settings screen uses (photo, or the initial).
+                            ProfileAvatar(
+                                name = profileName,
+                                seed = profileSeed,
+                                size = HeaderCircle,
+                                guestIcon = PhosphorIcons.Regular.User,
+                                image = profileImage,
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(16.dp))

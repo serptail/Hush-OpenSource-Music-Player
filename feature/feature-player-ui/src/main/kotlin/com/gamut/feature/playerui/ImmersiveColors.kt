@@ -8,6 +8,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.ColorUtils
 import androidx.palette.graphics.Palette
 import coil.imageLoader
 import coil.request.CachePolicy
@@ -29,6 +30,8 @@ import kotlinx.coroutines.withContext
  */
 
 private const val SLOTS = 6
+private const val MAJORITY_MIN_SHARE = 0.22f
+private const val MAJORITY_DOMINANT_SHARE = 0.30f
 private const val MAX_COLOR_COUNT = 32
 private const val BITMAP_AREA = 8000
 private const val IMAGE_SIZE = 200
@@ -109,7 +112,7 @@ private suspend fun loadGlowColors(
                         .maximumColorCount(MAX_COLOR_COUNT)
                         .resizeBitmapArea(BITMAP_AREA)
                         .generate()
-                ImmersiveColorExtractor.extractGradientColors(palette, fallbackColor).padded(SLOTS)
+                ImmersiveColorExtractor.extractGradientColors(palette, fallbackColor, majorityColor(source)).padded(SLOTS)
             }
         }
     } catch (e: CancellationException) {
@@ -118,13 +121,121 @@ private suspend fun loadGlowColors(
         null
     }
 
+/** The colour family most of the artwork is made of, and how much of the picture (0..1, edge-weighted) it covers. */
+internal class Majority(
+    val color: Color,
+    val share: Float,
+    val isNeutral: Boolean,
+)
+
+private const val EDGE_BAND = 0.18f
+private const val EDGE_WEIGHT = 2
+private const val NEUTRAL_STEPS = 6
+private const val HUE_FAMILIES = 12
+private const val MIN_CHROMA_SATURATION = 0.18f
+private const val MIN_CHROMA_VALUE = 0.12f
+
+/**
+ * Sorts every pixel into a colour family (twelve hues for coloured pixels, six brightness steps for white, grey and black)
+ * and returns the fullest family's true average. Families, not exact colours: a red cover is one red however much its
+ * shading varies. Pixels along the outer edge count double, since that is where the backdrop has to meet the cover.
+ * [fromY] limits the read to the lower part of the picture (0 = whole picture).
+ */
+internal fun majorityColor(
+    bitmap: Bitmap,
+    fromY: Float = 0f,
+): Majority? {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w < 2 || h < 2) return null
+    val y0 = (h * fromY).toInt().coerceIn(0, h - 1)
+    val rows = h - y0
+    val pixels = IntArray(w * rows)
+    bitmap.getPixels(pixels, 0, w, 0, y0, w, rows)
+    val families = NEUTRAL_STEPS + HUE_FAMILIES
+    val weight = LongArray(families)
+    val sumR = LongArray(families)
+    val sumG = LongArray(families)
+    val sumB = LongArray(families)
+    val hsv = FloatArray(3)
+    val edgeX = (w * EDGE_BAND).toInt()
+    val edgeY = (h * EDGE_BAND).toInt()
+    var total = 0L
+    for (row in 0 until rows) {
+        val y = y0 + row
+        for (x in 0 until w) {
+            val p = pixels[row * w + x]
+            if ((p ushr 24) < 128) continue
+            val r = p shr 16 and 0xFF
+            val g = p shr 8 and 0xFF
+            val b = p and 0xFF
+            android.graphics.Color.RGBToHSV(r, g, b, hsv)
+            val family =
+                if (hsv[1] < MIN_CHROMA_SATURATION || hsv[2] < MIN_CHROMA_VALUE) {
+                    (hsv[2] * NEUTRAL_STEPS).toInt().coerceIn(0, NEUTRAL_STEPS - 1)
+                } else {
+                    NEUTRAL_STEPS + (((hsv[0] + 180f / HUE_FAMILIES) % 360f) / (360f / HUE_FAMILIES)).toInt().coerceIn(0, HUE_FAMILIES - 1)
+                }
+            val edge = x < edgeX || x >= w - edgeX || y < edgeY || y >= h - edgeY
+            val wt = if (edge) EDGE_WEIGHT else 1
+            weight[family] += wt.toLong()
+            sumR[family] += (r * wt).toLong()
+            sumG[family] += (g * wt).toLong()
+            sumB[family] += (b * wt).toLong()
+            total += wt
+        }
+    }
+    if (total == 0L) return null
+    var best = 0
+    for (i in 1 until families) if (weight[i] > weight[best]) best = i
+    val n = weight[best].coerceAtLeast(1)
+    val color = Color((sumR[best] / n).toInt(), (sumG[best] / n).toInt(), (sumB[best] / n).toInt())
+    return Majority(color, weight[best].toFloat() / total, isNeutral = best < NEUTRAL_STEPS)
+}
+
+/** One dominant colour: the glow stays in its family, with only small steps in hue and brightness. */
+private fun familyRamp(base: Color): List<Color> {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(base.toArgb(), hsv)
+    val hueSteps = floatArrayOf(0f, 8f, -8f, 4f, -4f, 0f)
+    val valueSteps = floatArrayOf(1.00f, 0.88f, 0.74f, 0.95f, 0.80f, 0.66f)
+    return List(SLOTS) { i ->
+        Color(
+            android.graphics.Color.HSVToColor(
+                floatArrayOf(
+                    ((hsv[0] + hueSteps[i]) % 360f + 360f) % 360f,
+                    hsv[1].coerceIn(0f, 1f),
+                    (hsv[2] * valueSteps[i]).coerceIn(0.12f, 0.92f),
+                ),
+            ),
+        )
+    }
+}
+
+/** A neutral (white, grey or black) cover keeps its own tone: same hue, lightness stepped gently up and down. */
+private fun neutralRamp(base: Color): List<Color> {
+    val hsl = FloatArray(3)
+    ColorUtils.colorToHSL(base.toArgb(), hsl)
+    val steps = floatArrayOf(1.00f, 0.93f, 0.86f, 0.97f, 0.90f, 0.82f)
+    return steps.map { k ->
+        val l = (hsl[2] * k).coerceIn(0.02f, 0.92f)
+        Color(ColorUtils.HSLToColor(floatArrayOf(hsl[0], hsl[1], l)))
+    }
+}
+
 private fun List<Color>.padded(size: Int): List<Color> = if (isEmpty()) this else List(size) { this[it % this.size] }
 
 internal object ImmersiveColorExtractor {
     fun extractGradientColors(
         palette: Palette,
         fallbackColor: Int,
+        majority: Majority? = null,
     ): List<Color> {
+        // Most of the cover is white, grey or black: the glow is that tone, not a recoloured accent.
+        if (majority != null && majority.share >= MAJORITY_MIN_SHARE && majority.isNeutral) return neutralRamp(majority.color)
+        // Most of the cover is one colour (a red sleeve with a small photo in the middle): the glow stays in that colour.
+        if (majority != null && majority.share >= MAJORITY_DOMINANT_SHARE) return familyRamp(majority.color)
+
         val allSwatches =
             listOfNotNull(
                 palette.vibrantSwatch,
@@ -146,6 +257,11 @@ internal object ImmersiveColorExtractor {
             if (!isSimilarToAny(color, availableColors)) {
                 availableColors.add(enhanceColorVividness(color, saturationFactor))
             }
+        }
+
+        // The colour most of the picture is made of leads the glow; accent swatches only fill the remaining slots.
+        if (majority != null && majority.share >= MAJORITY_MIN_SHARE) {
+            availableColors.add(enhanceColorVividness(majority.color, 1.08f))
         }
 
         for (swatch in rankedSwatches) {
