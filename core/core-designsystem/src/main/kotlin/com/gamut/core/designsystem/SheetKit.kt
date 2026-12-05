@@ -295,7 +295,7 @@ fun SheetActionRow(
     Row(
         modifier
             .fillMaxWidth()
-            .bounceClickable(enabled = enabled, onClick = onClick)
+            .bounceClickable(enabled = enabled, focusShape = RoundedCornerShape(22.dp), onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -354,7 +354,7 @@ fun SheetTile(
         modifier
             .clip(SheetTileShape)
             .background(fill)
-            .bounceClickable(onClick = onClick)
+            .bounceClickable(focusShape = SheetTileShape, onClick = onClick)
             .padding(18.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -394,7 +394,7 @@ fun SheetPill(
         modifier
             .clip(SheetPillShape)
             .background(ink(if (enabled) 0.12f else 0.06f))
-            .bounceClickable(enabled = enabled, onClick = onClick)
+            .bounceClickable(enabled = enabled, focusShape = SheetPillShape, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -435,7 +435,7 @@ fun SheetPrimaryButton(
             .height(56.dp)
             .clip(SheetPillShape)
             .background(ink(if (enabled || loading) 1f else 0.3f))
-            .bounceClickable(enabled = enabled && !loading, onClick = onClick),
+            .bounceClickable(enabled = enabled && !loading, focusShape = SheetPillShape, onClick = onClick),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -466,7 +466,7 @@ fun SheetChip(
         modifier
             .clip(RoundedCornerShape(26.dp))
             .background(fill)
-            .bounceClickable(onClick = onClick)
+            .bounceClickable(focusShape = RoundedCornerShape(26.dp), onClick = onClick)
             .padding(vertical = 18.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

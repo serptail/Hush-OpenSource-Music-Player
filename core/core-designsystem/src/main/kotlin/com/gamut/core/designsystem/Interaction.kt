@@ -63,16 +63,21 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.statusBarsPadding
 
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.pressScale(
     onClick: () -> Unit,
     scaleDown: Float = 0.94f,
     hoverScale: Float = 1.02f,
-    focusScale: Float = 1f,
+    focusScale: Float = AutoFocusScale,
     enabled: Boolean = true,
     haptics: Boolean = true,
     onLongClick: (() -> Unit)? = null,
+    /** Corner radius of the focus outline. Match the element's own corners (use a big value for a circle or pill). */
+    focusCorner: Dp = 16.dp,
+    /** False when a smaller child draws its own focus outline and this hit area should not. */
+    focusIndicator: Boolean = true,
 ): Modifier =
     composed {
         val interaction = remember { MutableInteractionSource() }
@@ -82,7 +87,11 @@ fun Modifier.pressScale(
         val fillColor = ink(0.10f)
         val haptic = LocalHapticFeedback.current
         val live = LocalFocusLive.current
-        LaunchedEffect(interaction, scaleDown, hoverScale, focusScale) {
+        val tv = LocalFormFactor.current == FormFactor.Tv
+        // A remote is used from across the room: the focused thing grows a little and gets a heavier outline.
+        val focusScaleResolved = if (focusScale == AutoFocusScale) (if (tv) TvFocusScale else 1f) else focusScale
+        val ringWidth = if (tv) TvFocusRingWidth else FocusRingWidth
+        LaunchedEffect(interaction, scaleDown, hoverScale, focusScaleResolved) {
             val pressSpec = spring<Float>(dampingRatio = 1f, stiffness = 900f)
             val releaseSpec = spring<Float>(dampingRatio = 0.42f, stiffness = 420f)
             var hovered = false
@@ -91,7 +100,7 @@ fun Modifier.pressScale(
 
             fun rest() =
                 when {
-                    focused -> focusScale
+                    focused -> focusScaleResolved
                     hovered -> hoverScale
                     else -> 1f
                 }
@@ -124,11 +133,20 @@ fun Modifier.pressScale(
         }
         this
             .graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
+                val s = scale.value
+                if (s > 1f && size.width > 0f && size.height > 0f) {
+                    // Growing by a percentage is fine for a button but turns a full-width row into a wall:
+                    // cap how many pixels the element may gain on each axis.
+                    val grow = FocusMaxGrow.toPx()
+                    scaleX = 1f + minOf(s - 1f, grow / size.width)
+                    scaleY = 1f + minOf(s - 1f, grow / size.height)
+                } else {
+                    scaleX = s
+                    scaleY = s
+                }
             }.drawWithContent {
-                val a = ring.value
-                val corner = minOf(16.dp.toPx(), size.minDimension / 2f)
+                val a = if (focusIndicator) ring.value else 0f
+                val corner = minOf(focusCorner.toPx(), size.minDimension / 2f)
                 if (a > 0.01f) {
                     drawRoundRect(
                         color = fillColor.copy(alpha = fillColor.alpha * a),
@@ -137,7 +155,7 @@ fun Modifier.pressScale(
                 }
                 drawContent()
                 if (a > 0.01f) {
-                    val stroke = 2.dp.toPx()
+                    val stroke = ringWidth.toPx()
                     val half = stroke / 2f
                     drawRoundRect(
                         color = ringColor.copy(alpha = ringColor.alpha * a),
@@ -167,17 +185,38 @@ fun Modifier.pressScale(
             )
     }
 
-fun Modifier.focusRing(shape: Shape = RoundedCornerShape(14.dp)): Modifier =
+fun Modifier.focusRing(
+    shape: Shape = RoundedCornerShape(14.dp),
+    visible: Boolean = true,
+): Modifier =
     composed {
         var focused by remember { mutableStateOf(false) }
         val color = ink(0.9f)
         val fill = ink(0.10f)
         val live = LocalFocusLive.current
+        val width = if (LocalFormFactor.current == FormFactor.Tv) TvFocusRingWidth else FocusRingWidth
         this
             .focusProperties { if (!live) canFocus = false }
             .onFocusChanged { focused = it.isFocused }
-            .then(if (focused) Modifier.background(fill, shape).border(2.dp, color, shape) else Modifier)
+            .then(if (focused && visible) Modifier.background(fill, shape).border(width, color, shape) else Modifier)
     }
+
+/** Marker for "pick the focus scale for this device": 1 on touch devices, [TvFocusScale] on a TV. */
+const val AutoFocusScale: Float = -1f
+
+/**
+ * How much a focused control grows on a TV. None: a focused element is outlined exactly on its own edges, because a
+ * grown one pokes out of (and gets cut off by) whatever clips its parent.
+ */
+const val TvFocusScale: Float = 1f
+
+/** The most a focused element may grow, in dp, on each axis (keeps wide rows from ballooning). */
+private val FocusMaxGrow = 14.dp
+
+private val FocusRingWidth = 2.dp
+
+/** The focus outline on a TV: heavy enough to read from a sofa. */
+val TvFocusRingWidth = 3.dp
 
 fun Modifier.shimmer(): Modifier =
     composed {
@@ -234,23 +273,18 @@ fun HeroListSkeleton(
     rows: Int = 6,
 ) {
     if (LocalConfiguration.current.screenWidthDp >= 720) {
-        Row(modifier.fillMaxSize()) {
-            Box(Modifier.weight(0.4f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-                Box(
-                    Modifier
-                        .padding(
-                            start = 44.dp,
-                            end = 44.dp,
-                            top = 68.dp,
-                        ).fillMaxWidth()
-                        .aspectRatio(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .shimmer(),
-                )
+        // The same shape the loaded page takes: a banner (cover + a few lines) on top, the rows across the width below.
+        val edge = wideEdgeMargin()
+        Column(modifier.fillMaxSize().statusBarsPadding().padding(horizontal = edge)) {
+            Row(Modifier.padding(top = 64.dp, bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                Box(Modifier.size(wideHeroArtSize()).clip(RoundedCornerShape(14.dp)).shimmer())
+                Column(Modifier.weight(1f).align(Alignment.CenterVertically), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Box(Modifier.fillMaxWidth(0.5f).height(34.dp).clip(RoundedCornerShape(10.dp)).shimmer())
+                    Box(Modifier.fillMaxWidth(0.3f).height(18.dp).clip(RoundedCornerShape(8.dp)).shimmer())
+                    Box(Modifier.width(220.dp).height(48.dp).clip(RoundedCornerShape(50)).shimmer())
+                }
             }
-            Column(Modifier.weight(0.6f).fillMaxHeight().padding(start = 8.dp, end = 24.dp, top = 16.dp)) {
-                repeat(rows) { TrackRowSkeleton() }
-            }
+            repeat(rows) { TrackRowSkeleton() }
         }
     } else {
         Column(modifier.fillMaxSize()) {

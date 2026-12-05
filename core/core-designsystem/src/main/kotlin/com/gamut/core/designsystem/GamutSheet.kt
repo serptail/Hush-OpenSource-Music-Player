@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
@@ -134,7 +133,12 @@ fun GamutSheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalCoverPalette.current
-    val centerContent = adaptiveGutter(AdaptiveLayout.SheetContentMaxWidth) > 0.dp
+    // On a wide window (tablet, TV, a phone turned sideways) the sheet is as wide as the screen and so is its
+    // content: it is kept off the edges by the page margin instead of being squeezed into a column in the middle.
+    // The sheets themselves lay out for that width with SheetColumns / SheetGrid.
+    val wide = isWideLayout()
+    val edge = wideEdgeMargin()
+    val bottomMargin = tvVerticalMargin()
     CappedModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -161,10 +165,9 @@ fun GamutSheet(
     ) {
         CoverTheme(palette) {
             CompositionLocalProvider(LocalFocusLive provides true) {
-                if (centerContent) {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Column(Modifier.widthIn(max = AdaptiveLayout.SheetContentMaxWidth).fillMaxWidth()) { content() }
-                    }
+                EnterFocusOnTv()
+                if (wide) {
+                    Column(Modifier.fillMaxWidth().padding(start = edge, end = edge, bottom = bottomMargin)) { content() }
                 } else {
                     content()
                 }

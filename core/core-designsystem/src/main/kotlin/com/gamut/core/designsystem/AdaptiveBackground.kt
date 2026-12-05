@@ -47,6 +47,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 data class CoverPalette(
     val primary: Color,
@@ -512,6 +513,9 @@ private const val FlowFrameInterval = 0.030f
 
 private const val BlobScale = 0.33f
 
+/** Width / height of the portrait phone the Flow background was tuned on. */
+private const val MeshReferenceAspect = 0.46f
+
 private class Blob(
     val cx: Float,
     val cy: Float,
@@ -636,6 +640,7 @@ uniform float3 c2;
 uniform float3 c3;
 uniform float3 base;
 uniform float strength;
+uniform float zoom;
 uniform float2 pa;
 uniform float2 pb;
 uniform float2 pc;
@@ -655,7 +660,8 @@ float blob(float2 p, float2 c, float k) {
 half4 main(float2 fragCoord) {
     float2 uv = fragCoord / resolution;
     float aspect = resolution.x / resolution.y;
-    float2 p = float2(uv.x * aspect, uv.y);
+    // Height-based units, divided by zoom so the blobs and the waves keep the same share of a wider screen.
+    float2 p = float2(uv.x * aspect, uv.y) / zoom;
     float t = time;
     float2 w1 = float2(sin(p.y * 2.6 + t * 1.10), cos(p.x * 2.3 - t * 0.90));
     float2 q = p + 0.07 * w1;
@@ -699,12 +705,17 @@ private fun MeshBackground(
         shader.setFloatUniform("strength", strength)
         val aspect = size.width / size.height
         val t = clock.floatValue
+        // The blobs were drawn for a portrait phone, where a blob of this size fills a given share of the screen.
+        // On a wider screen (tablet, TV) they keep that same share: their radius grows with the square root of how
+        // much wider the screen is, so the covered fraction of the area stays the same.
+        val zoom = sqrt(max(aspect / MeshReferenceAspect, 1f))
+        shader.setFloatUniform("zoom", zoom)
 
         fun unit(v: Float) = 0.10f + 0.80f * (0.5f + 0.5f * v)
-        shader.setFloatUniform("pa", aspect * unit(sin(t * 0.37f)), unit(cos(t * 0.29f + 1.0f)))
-        shader.setFloatUniform("pb", aspect * unit(cos(t * 0.31f + 2.0f)), unit(sin(t * 0.41f + 3.0f)))
-        shader.setFloatUniform("pc", aspect * unit(sin(t * 0.43f + 4.0f)), unit(cos(t * 0.33f + 5.0f)))
-        shader.setFloatUniform("pd", aspect * unit(cos(t * 0.27f + 6.0f)), unit(sin(t * 0.47f + 7.0f)))
+        shader.setFloatUniform("pa", aspect * unit(sin(t * 0.37f)) / zoom, unit(cos(t * 0.29f + 1.0f)) / zoom)
+        shader.setFloatUniform("pb", aspect * unit(cos(t * 0.31f + 2.0f)) / zoom, unit(sin(t * 0.41f + 3.0f)) / zoom)
+        shader.setFloatUniform("pc", aspect * unit(sin(t * 0.43f + 4.0f)) / zoom, unit(cos(t * 0.33f + 5.0f)) / zoom)
+        shader.setFloatUniform("pd", aspect * unit(cos(t * 0.27f + 6.0f)) / zoom, unit(sin(t * 0.47f + 7.0f)) / zoom)
         drawRect(brush)
     }
 }

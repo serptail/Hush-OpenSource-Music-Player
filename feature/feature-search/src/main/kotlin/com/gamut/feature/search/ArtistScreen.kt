@@ -108,6 +108,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import com.gamut.core.designsystem.WideHero
+import com.gamut.core.designsystem.WideHeroTitle
+import com.gamut.core.designsystem.autoFocusOnTv
 
 @HiltViewModel
 class ArtistViewModel
@@ -329,15 +332,18 @@ fun ArtistScreen(
                     Box(Modifier.size(44.dp).pressScale(onClick = onBack), contentAlignment = Alignment.Center) {
                         Icon(PhosphorIcons.Bold.ArrowLeft, "Back", tint = ink(), modifier = Modifier.size(22.dp))
                     }
-                    Text(
-                        value.name,
-                        style = MaterialTheme.typography.displayMedium,
-                        color = ink(),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = if (wide) TextAlign.Start else TextAlign.End,
-                        modifier = Modifier.weight(1f).padding(start = 12.dp),
-                    )
+                    // On a wide window the hero below carries the name.
+                    if (!wide || selectedTab != 0) {
+                        Text(
+                            value.name,
+                            style = MaterialTheme.typography.displayMedium,
+                            color = ink(),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = if (wide) TextAlign.Start else TextAlign.End,
+                            modifier = Modifier.weight(1f).padding(start = 12.dp),
+                        )
+                    }
                 }
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     VerticalTabs(
@@ -468,24 +474,31 @@ private fun ArtistOverview(
         }
     }
     if (wide) {
-        Row(Modifier.fillMaxSize()) {
-            BoxWithConstraints(Modifier.weight(0.38f).fillMaxHeight()) {
-                val paneHeight = maxHeight
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(
-                            rememberScrollState(),
-                        ).heightIn(min = paneHeight)
-                        .padding(start = 12.dp, end = 12.dp, bottom = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) { portrait() }
+        // One list: a banner with the portrait and the follow button on top, then everything else under it.
+        LazyColumn(
+            Modifier.fillMaxSize().fadeEdges(),
+            contentPadding = PaddingValues(start = 12.dp, bottom = 24.dp),
+        ) {
+            item(key = "wide-hero") {
+                WideHero(
+                    horizontalMargin = 12.dp,
+                    clearsTopBar = false,
+                    art = { size ->
+                        SubcomposeAsyncImage(
+                            model = artist.imageUrl,
+                            contentDescription = artist.name,
+                            modifier = Modifier.size(size).clip(CircleShape).thumbnailBorder(CircleShape),
+                            contentScale = ContentScale.Crop,
+                            loading = { ArtistPlaceholder() },
+                            error = { ArtistPlaceholder() },
+                        )
+                    },
+                ) {
+                    WideHeroTitle(artist.name)
+                    FollowButton(following, onFollowClick, Modifier.padding(top = 18.dp).autoFocusOnTv())
+                }
             }
-            LazyColumn(
-                Modifier.weight(0.62f).fillMaxHeight().fadeEdges(),
-                contentPadding = PaddingValues(start = 12.dp, bottom = 24.dp),
-            ) { overviewBody(artist, true, onTrack, nowPlayingIsrc, accent, onMore, onAlbum, onArtist, onViewAll, endPad = 24.dp) }
+            overviewBody(artist, true, onTrack, nowPlayingIsrc, accent, onMore, onAlbum, onArtist, onViewAll, endPad = 24.dp)
         }
     } else {
         LazyColumn(
@@ -736,8 +749,7 @@ private fun TrackMoreButton(onClick: () -> Unit) {
         Modifier
             .size(40.dp)
             .clip(CircleShape)
-            .focusRing(CircleShape)
-            .bounceClickable(role = Role.Button, onClickLabel = "More options", onClick = onClick),
+            .bounceClickable(focusShape = CircleShape, role = Role.Button, onClickLabel = "More options", onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(PhosphorIcons.Bold.DotsThreeVertical, "More options", tint = ink(0.6f), modifier = Modifier.size(24.dp)) }
 }
@@ -869,7 +881,7 @@ private fun FullArtistPage(
                     .size(44.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.32f))
-                    .pressScale(onClick = onBack),
+                    .pressScale(onClick = onBack, focusCorner = 999.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(PhosphorIcons.Bold.ArrowLeft, "Back", tint = Color.White, modifier = Modifier.size(22.dp))
@@ -937,7 +949,7 @@ private fun FullArtistHero(
             if (artist.popular.isNotEmpty()) {
                 Row(
                     Modifier
-                        .pressScale(onClick = onPlay, scaleDown = 0.96f)
+                        .pressScale(onClick = onPlay, scaleDown = 0.96f, focusCorner = 999.dp)
                         .clip(CircleShape)
                         .background(ink(0.95f))
                         .padding(start = 20.dp, end = 26.dp, top = 12.dp, bottom = 12.dp),
@@ -992,7 +1004,7 @@ private fun FullArtistTabs(
                 Modifier
                     .clip(CircleShape)
                     .background(if (isSelected) ink(0.95f) else ink(0.08f))
-                    .pressScale(onClick = { onSelect(index) }, scaleDown = 0.96f)
+                    .pressScale(onClick = { onSelect(index) }, scaleDown = 0.96f, focusCorner = 999.dp)
                     .padding(horizontal = 18.dp, vertical = 9.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1214,7 +1226,7 @@ private fun ShowcaseArtistPage(
                             if (artist.popular.isNotEmpty()) {
                                 Row(
                                     Modifier
-                                        .pressScale(onClick = { artist.popular.firstOrNull()?.let { onTrack(it, artist.popular) } }, scaleDown = 0.96f)
+                                        .pressScale(onClick = { artist.popular.firstOrNull()?.let { onTrack(it, artist.popular) } }, scaleDown = 0.96f, focusCorner = 999.dp)
                                         .clip(CircleShape)
                                         .background(ink(0.95f))
                                         .padding(start = 20.dp, end = 26.dp, top = 12.dp, bottom = 12.dp),
@@ -1437,7 +1449,7 @@ private fun FollowButton(
             .clip(shape)
             .background(if (following) ink(0.12f) else fg, shape)
             .then(if (following) Modifier.border(1.dp, ink(0.35f), shape) else Modifier)
-            .pressScale(onClick = onClick, scaleDown = 0.96f)
+            .pressScale(onClick = onClick, scaleDown = 0.96f, focusCorner = 22.dp)
             .padding(horizontal = 28.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {

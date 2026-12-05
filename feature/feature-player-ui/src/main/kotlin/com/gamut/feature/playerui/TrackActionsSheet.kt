@@ -33,6 +33,7 @@ import com.gamut.core.designsystem.sheetContent
 import com.gamut.core.designsystem.softResize
 import com.gamut.core.model.Playlist
 import com.gamut.core.model.Track
+import com.gamut.core.designsystem.SheetColumns
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,7 +56,7 @@ fun TrackActionsSheet(
     }
 
     GamutSheet(onDismiss = onDismiss, scrollable = true) {
-        Column(Modifier.sheetContent(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SheetColumns(Modifier.sheetContent(), start = {
             // "This is about that song": the hero card with its cover.
             SheetHeader(
                 title = track.title,
@@ -78,6 +79,7 @@ fun TrackActionsSheet(
                     Modifier.weight(1f),
                 )
             }
+        }, end = {
             SheetSectionLabel("Add to playlist")
             // Playlists are a long, open-ended list: they scroll inside their own card instead of growing the sheet.
             SheetCard(Modifier.softResize()) {
@@ -112,6 +114,6 @@ fun TrackActionsSheet(
                     }
                 }
             }
-        }
+        })
     }
 }

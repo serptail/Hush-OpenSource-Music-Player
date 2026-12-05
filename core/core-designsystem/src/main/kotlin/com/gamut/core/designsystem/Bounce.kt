@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.HoverInteraction
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -21,12 +22,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -96,6 +99,10 @@ fun Modifier.bounceClickable(
     onLongClickLabel: String? = null,
     onLongClick: (() -> Unit)? = null,
     onDoubleClick: (() -> Unit)? = null,
+    /** The outline drawn while a D-pad / keyboard focus sits on this element. Match the element's own corners. */
+    focusShape: Shape = RoundedCornerShape(16.dp),
+    /** False when a smaller child draws its own focus outline and this hit area should not. */
+    focusIndicator: Boolean = true,
     onClick: () -> Unit,
 ): Modifier =
     composed {
@@ -104,6 +111,8 @@ fun Modifier.bounceClickable(
         this
             .bounceOnPress(interaction, scaleDown, enabled)
             .hoverable(interaction, enabled)
+            // Must sit before the clickable: it reports the focus of the node that follows it.
+            .focusRing(focusShape, visible = focusIndicator)
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,

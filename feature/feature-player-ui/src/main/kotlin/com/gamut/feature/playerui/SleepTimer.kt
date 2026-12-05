@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import com.gamut.core.designsystem.SheetColumns
+import com.gamut.core.designsystem.SheetTileGrid
 
 object SleepTimer {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -66,7 +68,7 @@ internal fun SleepTimerSheet(
     val endsAt by SleepTimer.endsAt.collectAsState()
     val left = endsAt?.let { ((it - SystemClock.elapsedRealtime()) / 60_000L + 1).coerceAtLeast(1) }
     GamutSheet(onDismiss = onDismiss, scrollable = true) {
-        Column(Modifier.sheetContent(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SheetColumns(Modifier.sheetContent(), start = {
             // The header is a card while a timer runs ("this is about that timer"), plain when there is none.
             SheetHeader(
                 title = "Sleep timer",
@@ -74,24 +76,21 @@ internal fun SleepTimerSheet(
                 card = left != null,
                 leading = if (left != null) ({ SheetBadge(TablerIcons.Timer, size = 48.dp) }) else null,
             )
+        }, end = {
             // Six lengths as big chips, three to a row: one tap, no list to scan.
-            SleepLengths.chunked(3).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    row.forEach { m ->
-                        SheetChip(
-                            label = "$m",
-                            caption = "min",
-                            selected = false,
-                            onClick = { onPick(m) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
+            SheetTileGrid(SleepLengths, columns = 3, spacing = 10.dp) { m, chipModifier ->
+                SheetChip(
+                    label = "$m",
+                    caption = "min",
+                    selected = false,
+                    onClick = { onPick(m) },
+                    modifier = chipModifier,
+                )
             }
             if (endsAt != null) {
                 SheetPill(TablerIcons.Close, "Turn off timer", onTurnOff, Modifier.fillMaxWidth())
             }
-        }
+        })
     }
 }
 

@@ -114,6 +114,8 @@ import kotlin.math.PI
 import kotlin.math.floor
 import kotlin.math.sin
 import com.gamut.core.model.RepeatMode as PlaybackRepeatMode
+import com.gamut.core.designsystem.wideEdgeMargin
+import com.gamut.core.designsystem.isWideLayout
 
 /*
  * The "Immersive" player style: the Sekai Tune now-playing look (full-bleed artwork that melts into a
@@ -345,7 +347,7 @@ internal fun ImmersivePlayerLayer(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val height = maxHeight
-        val edge = (if (maxWidth < 380.dp) 20.dp else 24.dp) + gutter
+        val edge = if (isWideLayout()) wideEdgeMargin() else (if (maxWidth < 380.dp) 20.dp else 24.dp) + gutter
 
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - lyricsT }) {
             ImmersiveBackdrop(

@@ -33,7 +33,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -138,6 +140,7 @@ import com.gamut.core.designsystem.collectIsPulsedAsState
 import com.gamut.core.designsystem.focusRing
 import com.gamut.core.designsystem.ink
 import com.gamut.core.designsystem.isWideLayout
+import com.gamut.core.designsystem.wideGutter
 import com.gamut.core.designsystem.pressScale
 import com.gamut.core.designsystem.rememberArtistTap
 import com.gamut.core.designsystem.splitArtists
@@ -341,8 +344,10 @@ fun SearchScreen(
             }
 
         val wide = isWideLayout()
-        val gutter = if (wide) 16.dp else adaptiveGutter()
-        val tabsHeight = GamutBottomBarTabsHeight + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val gutter = if (wide) wideGutter() else adaptiveGutter()
+        // A wide window navigates with a side rail, so there is no tab bar along the bottom to make room for.
+        val tabsHeight =
+            if (wide) 0.dp else GamutBottomBarTabsHeight + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val stripHeight = maxOf(0.dp, barHeight - tabsHeight)
         var headerHeightPx by remember { mutableIntStateOf(0) }
 
@@ -432,7 +437,14 @@ fun SearchScreen(
             }
         }
 
-        val refresh = rememberSlingshotRefresh(enabled = showingDiscover && !showingRecents, onRefresh = { viewModel.refreshDiscover() })
+        // Pull-to-refresh is a touch gesture. On a TV the D-pad scrolling it reacts to left the spinner stuck on screen
+        // and pushed the lists around, so a TV has none of it; the refresh button in the header does the job.
+        val tvLayout = com.gamut.core.designsystem.isTv()
+        val refresh =
+            rememberSlingshotRefresh(
+                enabled = showingDiscover && !showingRecents && !tvLayout,
+                onRefresh = { viewModel.refreshDiscover() },
+            )
 
         AcrylicHost(Modifier.fillMaxSize(), state = LocalAcrylicState.current ?: remember { HazeState() }) {
             Box(
@@ -440,7 +452,7 @@ fun SearchScreen(
                     .fillMaxSize()
                     .padding(bottom = tabsHeight)
                     .acrylicSource()
-                    .nestedScroll(refresh.connection)
+                    .then(if (tvLayout) Modifier else Modifier.nestedScroll(refresh.connection))
                     .nestedScroll(hideKeyboardOnUserScroll),
             ) {
                 val resultsAlpha by animateFloatAsState(if (state.isLoading) 0.55f else 1f, tween(150), label = "results-alpha")
@@ -785,7 +797,7 @@ fun SearchScreen(
                         }
                     }
                 }
-                SlingshotIndicator(refresh, topOffsetPx = headerHeightPx)
+                if (!tvLayout) SlingshotIndicator(refresh, topOffsetPx = headerHeightPx)
             }
         }
 
@@ -903,6 +915,7 @@ fun SearchScreen(
 }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SearchField(
     query: String,
@@ -917,8 +930,20 @@ private fun SearchField(
     val focus by animateFloatAsState(if (focused) 1f else 0f, tween(180, easing = FastOutSlowInEasing), label = "search-focus")
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val remote = LocalInputModeManager.current.inputMode == InputMode.Keyboard
+    // A TV is always driven by a controller, whatever input mode the system reports.
+    val remote = com.gamut.core.designsystem.isTv() || LocalInputModeManager.current.inputMode == InputMode.Keyboard
     var editing by remember { mutableStateOf(false) }
+    var sawKeyboard by remember { mutableStateOf(false) }
+    val imeVisible = WindowInsets.isImeVisible
+    // Closing the keyboard (Back or Done) leaves typing mode, so the controller works outside the field again.
+    LaunchedEffect(imeVisible) {
+        if (imeVisible) {
+            if (editing) sawKeyboard = true
+        } else if (remote && editing && sawKeyboard) {
+            editing = false
+            sawKeyboard = false
+        }
+    }
     val live = com.gamut.core.designsystem.LocalFocusLive.current
     LaunchedEffect(armTick) { if (armTick > 0) editing = true }
     LaunchedEffect(editing) {
@@ -974,6 +999,7 @@ private fun SearchField(
                 keyboardActions =
                     KeyboardActions(onSearch = {
                         keyboard?.hide()
+                        if (remote) editing = false
                         onSubmit()
                     }),
                 decorationBox = { inner ->
@@ -1052,7 +1078,7 @@ internal fun Pill(
     val text by animateColorAsState(if (selected) onFill else ink(0.72f), tween(200), label = "pill-text")
     Box(
         Modifier
-            .pressScale(onClick = onClick, scaleDown = 0.94f)
+            .pressScale(onClick = onClick, scaleDown = 0.94f, focusCorner = 999.dp)
             .clip(CircleShape)
             .background(fill)
             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1337,6 +1363,7 @@ private fun TrackResultRow(
             if (onPreview != null) {
                 Modifier
                     .clip(ThumbShape)
+                    .focusRing(ThumbShape)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -1447,8 +1474,7 @@ internal fun RowIconButton(
         Modifier
             .size(buttonSize)
             .clip(CircleShape)
-            .focusRing(CircleShape)
-            .bounceClickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = description, onClick = onClick),
+            .bounceClickable(focusShape = CircleShape, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = description, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, description, tint = tint, modifier = Modifier.size(iconSize)) }
 }

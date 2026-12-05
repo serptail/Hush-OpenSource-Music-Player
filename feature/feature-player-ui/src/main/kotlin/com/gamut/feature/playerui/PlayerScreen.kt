@@ -141,6 +141,7 @@ import kotlinx.coroutines.flow.combine
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.gamut.core.model.RepeatMode as PlaybackRepeatMode
+import com.gamut.core.designsystem.wideEdgeMargin
 
 private val FavoriteColor = Color(0xFFFF4D6D)
 private const val PrefsName = "player_ui"
@@ -637,7 +638,8 @@ fun PlayerScreen(
                     )
                 }
 
-                val edge = if (wide) 0.dp else gutter
+                // On a wide window the page margin is the device's own (a TV keeps clear of the screen edge).
+                val edge = if (wide) (wideEdgeMargin() - 24.dp).coerceAtLeast(0.dp) else gutter
 
                 val trackHeader: @Composable () -> Unit = {
                     Box(Modifier.volumeHudHeaderAnchor(volumeHud)) {
@@ -959,27 +961,131 @@ fun PlayerScreen(
                                 }
                             }
                         } else if (wide) {
-                            Row(Modifier.weight(1f).fillMaxWidth()) {
-                                BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
-                                    val coverMax = (maxHeight - 360.dp).coerceIn(220.dp, 560.dp)
-                                    Column(
-                                        Modifier
-                                            .fillMaxSize()
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(start = 32.dp, end = 16.dp),
-                                    ) {
-                                        playerContent(coverMax)
-                                        Spacer(Modifier.height(32.dp).navigationBarsPadding())
-                                    }
-                                }
+                            // A wide window: one page, one scroll. The first screen is the stage, with the cover on the
+                            // left and everything you operate on the right (title, progress, transport, buttons), so
+                            // playing never needs a scroll, which matters most with a remote. The lyrics and the
+                            // about section simply continue underneath, across the full width.
+                            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                                val stageHeight = maxHeight
+                                val coverSide = (stageHeight - 48.dp).coerceIn(200.dp, 520.dp)
                                 Column(
                                     Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
+                                        .fillMaxSize()
                                         .verticalScroll(rememberScrollState())
-                                        .padding(start = 16.dp, end = 32.dp),
+                                        .padding(horizontal = wideEdgeMargin()),
                                 ) {
-                                    Spacer(Modifier.height(10.dp))
+                                    Row(
+                                        Modifier.fillMaxWidth().heightIn(min = stageHeight),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(48.dp),
+                                    ) {
+                                        Box(Modifier.weight(1f).volumeHudAnchor(volumeHud), contentAlignment = Alignment.Center) {
+                                            if (meshStyle) {
+                                                MeshSleeve(
+                                                    url = rawArt,
+                                                    isPlaying = shownPlaying,
+                                                    modifier =
+                                                        Modifier
+                                                            .fillMaxWidth()
+                                                            .widthIn(max = minOf(coverSide, MeshSleeveMaxWidth))
+                                                            .then(meshSeam.onSleeve),
+                                                    dockEnabled = !lyricsPanelOpen,
+                                                    motion = motionCover,
+                                                )
+                                            } else {
+                                                ArtworkWithRing(
+                                                    modifier = Modifier.fillMaxWidth().widthIn(max = coverSide).focusRequester(coverFocus),
+                                                    url = rawArt,
+                                                    progress = progressProvider,
+                                                    onScrub = { scrubFraction = it },
+                                                    isPlaying = shownPlaying,
+                                                    enabled = true,
+                                                    loading = spinnerOn,
+                                                    waveform = waveform,
+                                                    onTogglePlay = togglePlay,
+                                                    onSeekFraction = seekToFraction,
+                                                    seekStep = seekStep,
+                                                    dockEnabled = !lyricsPanelOpen,
+                                                    onDoubleTapSeek = if (!gesturesOn) null else coverDoubleTap,
+                                                    motion = motionCover,
+                                                )
+                                            }
+                                        }
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+                                            trackHeader()
+                                            Spacer(Modifier.height(10.dp))
+                                            if (meshStyle) {
+                                                LyricStripBlock(
+                                                    lyricsOn = lyricsOn,
+                                                    lyricsState = shownLyrics,
+                                                    flowLines = flowLines,
+                                                    trackKey = stripKey,
+                                                    playhead = playhead,
+                                                    isPlaying = clock.live,
+                                                    durationMs = effectiveDurationMs,
+                                                    onOpen = { lyricsPanelOpen = true },
+                                                    highlight = lyricHighlight,
+                                                )
+                                                Spacer(Modifier.height(6.dp))
+                                                MeshScrubber(
+                                                    progress = progressProvider,
+                                                    onScrub = { scrubFraction = it },
+                                                    onSeekFraction = seekToFraction,
+                                                    seekStep = seekStep,
+                                                    waveform = waveform,
+                                                )
+                                                TimeRow(positionProvider, effectiveDurationMs)
+                                                Spacer(Modifier.height(6.dp))
+                                                MeshTransport(
+                                                    isPlaying = shownPlaying,
+                                                    loading = spinnerOn,
+                                                    onPrevious = player::skipPrevious,
+                                                    onTogglePlay = togglePlay,
+                                                    onNext = player::skipNext,
+                                                    playModifier = Modifier.focusRequester(coverFocus),
+                                                )
+                                            } else {
+                                                // The classic page plays and pauses from the cover; Previous and Next sit
+                                                // beside the time, where a remote reaches them with one press.
+                                                TimeRow(positionProvider, effectiveDurationMs)
+                                                Spacer(Modifier.height(8.dp))
+                                                Row(
+                                                    Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.Center,
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    DepthIcon(
+                                                        TablerIcons.TrackPrev,
+                                                        "Previous",
+                                                        Modifier.bounceTap(onClick = player::skipPrevious).padding(SideButtonPadding),
+                                                        size = SideButtonSize,
+                                                    )
+                                                    Spacer(Modifier.width(32.dp))
+                                                    DepthIcon(
+                                                        TablerIcons.TrackNext,
+                                                        "Next",
+                                                        Modifier.bounceTap(onClick = player::skipNext).padding(SideButtonPadding),
+                                                        size = SideButtonSize,
+                                                    )
+                                                }
+                                                LyricStripBlock(
+                                                    lyricsOn = lyricsOn,
+                                                    lyricsState = shownLyrics,
+                                                    flowLines = flowLines,
+                                                    trackKey = stripKey,
+                                                    playhead = playhead,
+                                                    isPlaying = clock.live,
+                                                    durationMs = effectiveDurationMs,
+                                                    onOpen = { lyricsPanelOpen = true },
+                                                    highlight = lyricHighlight,
+                                                    modifier = Modifier.padding(top = 4.dp),
+                                                )
+                                            }
+                                            Spacer(Modifier.height(4.dp))
+                                            controlsGrid()
+                                        }
+                                    }
+                                    Spacer(Modifier.height(24.dp))
                                     extrasContent()
                                     Spacer(Modifier.height(32.dp).navigationBarsPadding())
                                 }

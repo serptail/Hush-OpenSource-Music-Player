@@ -286,7 +286,7 @@ fun FavoritesScreen(
                         if (songs.isNotEmpty()) {
                             Row(
                                 Modifier
-                                    .pressScale(onClick = { onShuffle(songs) })
+                                    .pressScale(onClick = { onShuffle(songs) }, focusCorner = 999.dp)
                                     .clip(PillShape)
                                     .background(ink(0.95f))
                                     .padding(horizontal = 16.dp, vertical = 9.dp),
@@ -691,7 +691,7 @@ private fun Hero(
             // Solid pill: the one bold action on the screen.
             Row(
                 Modifier
-                    .pressScale(onClick = onPlay)
+                    .pressScale(onClick = onPlay, focusCorner = 999.dp)
                     .clip(PillShape)
                     .background(ink(0.95f))
                     .padding(horizontal = 24.dp, vertical = 12.dp),

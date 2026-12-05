@@ -16,7 +16,9 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -28,11 +30,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.collectLatest
 
@@ -144,13 +150,73 @@ private val GamutDarkColors =
         error = Color(0xFFFF7A8E),
     )
 
+private const val TvTargetDensity = 4f / 3f
+
+/** The density the system reported, before [GamutTheme] drew a TV smaller. */
+val LocalSystemDensity = compositionLocalOf<Density?> { null }
+
+/** Draws [content] at the density the system reports, undoing the smaller TV scale. Phones and tablets are unaffected. */
+@Composable
+fun NativeDensity(content: @Composable () -> Unit) {
+    val system = LocalSystemDensity.current
+    if (system == null) {
+        content()
+    } else {
+        CompositionLocalProvider(LocalDensity provides system, content = content)
+    }
+}
+
 @Composable
 fun GamutTheme(
     dark: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(colorScheme = if (dark) GamutDarkColors else GamutColors, typography = GamutTypography, content = content)
+    val formFactor = rememberFormFactor()
+    val systemDensity = LocalDensity.current
+    // Many TVs report a phone-like 320dpi at 1080p, which makes a phone-sized layout look huge from the sofa.
+    // Draw a TV at the standard TV density (tvdpi, 1.33) when the system reports more than that.
+    val density =
+        remember(systemDensity, formFactor) {
+            if (formFactor == FormFactor.Tv && systemDensity.density > TvTargetDensity) {
+                Density(TvTargetDensity, systemDensity.fontScale)
+            } else {
+                systemDensity
+            }
+        }
+    CompositionLocalProvider(
+        LocalFormFactor provides formFactor,
+        LocalDensity provides density,
+        LocalSystemDensity provides systemDensity,
+    ) {
+        MaterialTheme(
+            colorScheme = if (dark) GamutDarkColors else GamutColors,
+            typography = if (formFactor == FormFactor.Tv) tvTypography(GamutTypography) else GamutTypography,
+            content = content,
+        )
+    }
 }
+
+/**
+ * A television is read from the sofa, so the small text styles are stepped up: nothing on screen is smaller than the
+ * body size a phone uses, and labels / captions get a clear bump.
+ */
+private fun tvTypography(base: Typography): Typography =
+    base.copy(
+        bodyLarge = base.bodyLarge.scaled(1.12f),
+        bodyMedium = base.bodyMedium.scaled(1.15f),
+        bodySmall = base.bodySmall.scaled(1.2f),
+        labelLarge = base.labelLarge.scaled(1.12f),
+        labelMedium = base.labelMedium.scaled(1.2f),
+        labelSmall = base.labelSmall.scaled(1.25f),
+        titleSmall = base.titleSmall.scaled(1.1f),
+        titleMedium = base.titleMedium.scaled(1.1f),
+    )
+
+private fun TextStyle.scaled(factor: Float): TextStyle =
+    copy(
+        fontSize = if (fontSize.isSpecified) fontSize * factor else fontSize,
+        lineHeight = if (lineHeight.isSpecified) lineHeight * factor else lineHeight,
+    )
 
 @Composable
 fun GamutBackdrop(content: @Composable BoxScope.() -> Unit) {
