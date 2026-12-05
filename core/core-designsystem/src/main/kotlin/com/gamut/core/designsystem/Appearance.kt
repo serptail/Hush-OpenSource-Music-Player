@@ -139,12 +139,14 @@ object AppColorPresets {
 
 /**
  * The fill for anything that is "on" or selected: switches, checks, sliders, chosen chips. It is the accent the person
- * picked, or the usual near-white/near-black ink when they haven't picked one.
+ * picked, or the usual near-white/near-black ink when they haven't picked one, or while the adaptive background is
+ * actually playing from a cover (the chosen accent only shows when nothing is playing).
  */
 @Composable
 fun controlOn(): Color {
     val appearance = LocalAppearance.current
-    if (!appearance.hasAccent) return ink(0.95f)
+    // While the adaptive background is live (a cover is flowing), controls follow the cover's own ink, not the chosen accent.
+    if (!appearance.hasAccent || (appearance.adaptive && LocalCoverPalette.current.flows)) return ink(0.95f)
     val preset = AppColorPresets.byId(appearance.preset)
     return (if (LocalCoverPalette.current.isLight) preset.light else preset.dark).accent
 }
