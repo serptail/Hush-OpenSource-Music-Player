@@ -41,6 +41,8 @@ internal fun PlayerOptionsSheet(
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onGoToArtist: () -> Unit,
+    /** Null hides the row (the song has no album to open). */
+    onGoToAlbum: (() -> Unit)? = null,
     onEqualizer: () -> Unit,
     onSleepTimer: () -> Unit,
     onStats: () -> Unit,
@@ -109,6 +111,10 @@ internal fun PlayerOptionsSheet(
                 SheetCardDivider()
                 SheetActionRow(TablerIcons.CircleUser, "Go to artist", onGoToArtist)
                 SheetCardDivider()
+                if (onGoToAlbum != null) {
+                    SheetActionRow(TablerIcons.Vinyl, "Go to album", onGoToAlbum)
+                    SheetCardDivider()
+                }
                 SheetActionRow(TablerIcons.Info, "Stats for nerds", onStats)
             }
         })

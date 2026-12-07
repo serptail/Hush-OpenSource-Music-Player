@@ -188,6 +188,7 @@ import com.gamut.settings.FeedbackScreen
 import com.gamut.settings.LocalPageActive
 import com.gamut.settings.LocalSupportNudge
 import com.gamut.settings.PlaybackSettingsScreen
+import com.gamut.core.player.SoundCheck
 import com.gamut.settings.RecentlyPlayedScreen
 import com.gamut.settings.RecentlyPlayedViewModel
 import com.gamut.settings.ShazamHistoryScreen
@@ -623,7 +624,7 @@ private fun GamutApp(
     }
     LaunchedEffect(appLibraryVm) { appLibraryVm.duplicateAdds.collect { name -> notifier.info("Already in \u201C$name\u201D") } }
     val recentVm = hiltViewModel<RecentlyPlayedViewModel>()
-    LaunchedEffect(loadedTrack?.isrc) { loadedTrack?.let(recentVm::record) }
+    LaunchedEffect(loadedTrack?.isrc) { loadedTrack?.takeUnless(SoundCheck::isSample)?.let(recentVm::record) }
     val statsVm = hiltViewModel<StatsViewModel>()
     var countedIsrc by rememberSaveable { mutableStateOf<String?>(null) }
     var lastPositionMs by rememberSaveable { mutableStateOf(0L) }
@@ -631,6 +632,7 @@ private fun GamutApp(
         snapshotFlow { (playback as? PlaybackState.Playing)?.let { it.track to it.positionMs } }
             .filterNotNull()
             .collect { (track, positionMs) ->
+                if (SoundCheck.isSample(track)) return@collect
                 val isNewSong = track.isrc != countedIsrc
                 val startedOver = !isNewSong && positionMs < 2_000L && lastPositionMs > 10_000L
                 if (isNewSong || startedOver) {
@@ -766,10 +768,10 @@ private fun GamutApp(
                                     onDevicesClick = openConnect,
                                 )
                             }
-                            val playTrackWithQueue: (Track, List<Track>) -> Unit = tap@{ track, queue ->
+                            val playTrack: (Track, List<Track>, Boolean) -> Unit = tap@{ track, queue, showPlayer ->
                                 if (loadedTrack?.isrc == track.isrc) {
                                     if (!isPlayingNow) player.resume()
-                                    openPlayer()
+                                    if (showPlayer) openPlayer()
                                     return@tap
                                 }
                                 if (resolvingIsrc == track.isrc && resolveJob?.isActive == true) return@tap
@@ -786,7 +788,7 @@ private fun GamutApp(
                                                 .register(track, deviceUri.toString())
                                             player.play(track, deviceUri.toString())
                                             resolvingIsrc = null
-                                            openPlayer()
+                                            if (showPlayer) openPlayer()
                                             return@launch
                                         }
                                         val localAudio =
@@ -800,7 +802,7 @@ private fun GamutApp(
                                                 .register(track, localAudio.toString())
                                             player.play(track, localAudio.toString())
                                             resolvingIsrc = null
-                                            openPlayer()
+                                            if (showPlayer) openPlayer()
                                             return@launch
                                         }
                                         val noticeId = notifier.loading("Loading ${track.title}\u2026")
@@ -815,7 +817,7 @@ private fun GamutApp(
                                                             .register(track, audioUrl)
                                                         player.play(track, audioUrl)
                                                         notifier.dismiss(noticeId)
-                                                        openPlayer()
+                                                        if (showPlayer) openPlayer()
                                                     },
                                                     onFailure = { failure ->
                                                         // Find out whether a DNS filter or firewall is the reason before blaming the song.
@@ -849,6 +851,9 @@ private fun GamutApp(
                                         resolvingIsrc = null
                                     }
                             }
+                            val playTrackWithQueue: (Track, List<Track>) -> Unit = { track, queue -> playTrack(track, queue, true) }
+                            // The album page keeps its place: the song starts and the mini player shows it, without the full player covering the album.
+                            val playTrackInPlace: (Track, List<Track>) -> Unit = { track, queue -> playTrack(track, queue, false) }
                             Box(Modifier.fillMaxSize().focusLayer(!playerOpen)) {
                                 FocusLive(!playerOpen) {
                                     HomeTabs(
@@ -1193,10 +1198,10 @@ private fun GamutApp(
                                                     libraryVm = appLibraryVm,
                                                     onOpenArtist = openArtist,
                                                     onBack = { nav.popBackStack() },
-                                                    onTrackSelected = playTrackWithQueue,
+                                                    onTrackSelected = playTrackInPlace,
                                                     onShuffle = { list ->
                                                         player.setShuffle(true)
-                                                        list.randomOrNull()?.let { playTrackWithQueue(it, list) }
+                                                        list.randomOrNull()?.let { playTrackInPlace(it, list) }
                                                     },
                                                     nowPlayingIsrc = loadedTrack?.isrc,
                                                     nowPlaying = nowPlayingDocked,
@@ -1256,6 +1261,20 @@ private fun GamutApp(
                                     onGoToArtist = { t ->
                                         closePlayer()
                                         nav.navigate("artist-name/${Uri.encode(t.artist)}")
+                                    },
+                                    onGoToAlbum = { t ->
+                                        scope.launch {
+                                            val item = searchVm.albumItemFor(t)
+                                            if (item == null) {
+                                                notifier.info("Couldn\u2019t find this album")
+                                            } else {
+                                                closePlayer()
+                                                // Already on that album: just reveal it instead of stacking a second copy.
+                                                if (nav.currentBackStackEntry?.arguments?.getString("id") != item.id) {
+                                                    nav.navigate(albumRoute(item))
+                                                }
+                                            }
+                                        }
                                     },
                                     videoProvider = videoStreams,
                                     motionCoverProvider = motionCovers,

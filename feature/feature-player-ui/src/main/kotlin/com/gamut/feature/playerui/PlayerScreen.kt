@@ -1,5 +1,6 @@
 package com.gamut.feature.playerui
 
+import com.gamut.core.player.SoundCheck
 import android.content.Context
 import android.media.AudioManager
 import android.os.Build
@@ -189,6 +190,8 @@ fun PlayerScreen(
     onRemoveFromPlaylist: (Track, String) -> Unit = { _, _ -> },
     onCreatePlaylistAndAdd: (Track, String) -> Unit = { _, _ -> },
     onGoToArtist: (Track) -> Unit = {},
+    /** Opens the album page of a song. Null hides the Go to album row in the options sheet. */
+    onGoToAlbum: ((Track) -> Unit)? = null,
     active: Boolean = true,
     videoProvider: VideoStreamProvider? = null,
     /** Null keeps the still cover everywhere; otherwise the cover plays the release's looping video when it has one. */
@@ -370,6 +373,10 @@ fun PlayerScreen(
     LaunchedEffect(lyricsKey, lyricsRetry, lyricsOn, lyricsSeconds, active) {
         val t = track ?: return@LaunchedEffect
         if (!lyricsOn || !active) return@LaunchedEffect
+        if (SoundCheck.isSample(t)) {
+            lyricsState = LyricsState.NotAvailable("The sound check loop has no words")
+            return@LaunchedEffect
+        }
         val shown = lyricsState
         if (shown is LyricsState.Loaded && (shown.isSynced || lyricsTriedSeconds == lyricsSeconds)) return@LaunchedEffect
         if (shown !is LyricsState.Loaded) lyricsState = LyricsState.Loading
@@ -1278,6 +1285,16 @@ fun PlayerScreen(
                 showMore = false
                 goToArtist()
             },
+            onGoToAlbum =
+                onGoToAlbum
+                    ?.takeIf { track?.let { t -> !t.album.isNullOrBlank() || t.isrc.startsWith("apple:") } == true }
+                    ?.let { go ->
+                        {
+                            showMore = false
+                            track?.let(go)
+                            Unit
+                        }
+                    },
             onEqualizer = {
                 showMore = false
                 showEq = true

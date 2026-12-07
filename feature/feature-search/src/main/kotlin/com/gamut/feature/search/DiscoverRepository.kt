@@ -1,6 +1,7 @@
 package com.gamut.feature.search
 
 import android.util.Log
+import com.gamut.core.common.TrackIdentity
 import com.gamut.core.model.Track
 import com.gamut.core.model.TrackSource
 import com.gamut.core.network.AppleChartItem
@@ -473,6 +474,50 @@ class DiscoverRepository
                     }
                 }.getOrNull()
             }?.also { albumCache[item.id] = it }
+        }
+
+        /**
+         * The album card a playing song belongs to, so the player can open its album page. An Apple song names its
+         * album outright (its id is `apple:<trackId>`); any other song is matched to an Apple album by name and
+         * artist. Null when no album can be found, so the caller can say so instead of opening the wrong one.
+         */
+        suspend fun albumItemFor(track: Track): DiscoverItem? {
+            val albumName = track.album?.takeIf { it.isNotBlank() }
+            return withTimeoutOrNull(ALBUM_TIMEOUT_MS) {
+                safe {
+                    val trackId = track.isrc.removePrefix("apple:").takeIf { track.isrc.startsWith("apple:") }
+                    val fromTrack =
+                        trackId?.let { id ->
+                            itunes.lookupAll(id).results.firstOrNull { it.collectionId != null }
+                        }
+                    val hit =
+                        fromTrack
+                            ?: albumName?.let { name ->
+                                val wantedAlbum = TrackIdentity.fold(name)
+                                val wantedArtist = TrackIdentity.fold(track.artist)
+                                itunes
+                                    .searchArtists("${track.artist} $name", entity = "album", limit = 10)
+                                    .results
+                                    .filter { it.collectionId != null && it.collectionName != null }
+                                    .firstOrNull {
+                                        TrackIdentity.fold(it.collectionName.orEmpty()) == wantedAlbum &&
+                                            TrackIdentity.fold(it.artistName.orEmpty()).let { a ->
+                                                a.contains(wantedArtist) || wantedArtist.contains(a)
+                                            }
+                                    }
+                            }
+                    hit?.let {
+                        DiscoverItem(
+                            id = "apple-album:${it.collectionId}",
+                            title = it.collectionName ?: albumName.orEmpty(),
+                            subtitle = it.artistName ?: track.artist,
+                            imageUrl =
+                                track.albumArtUrl
+                                    ?: it.artworkUrl100?.replace("100x100", "600x600").orEmpty(),
+                        )
+                    }
+                }.getOrNull()
+            }
         }
 
         private fun AppleChartItem.toDiscoverItem() =

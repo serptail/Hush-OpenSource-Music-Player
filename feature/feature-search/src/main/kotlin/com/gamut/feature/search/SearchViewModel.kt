@@ -163,6 +163,9 @@ class SearchViewModel
         /** The songs of the album a card stands for, null when they cannot be loaded. */
         suspend fun albumTracks(item: DiscoverItem): List<Track>? = discoverRepository.album(item)?.tracks
 
+        /** The album card a song belongs to, null when its album cannot be found. */
+        suspend fun albumItemFor(track: Track): DiscoverItem? = discoverRepository.albumItemFor(track)
+
         /** The songs behind a mood, mix or radio card, for its preview popup. Empty when they cannot be loaded. */
         suspend fun stationPreview(item: DiscoverItem): List<Track> =
             try {
