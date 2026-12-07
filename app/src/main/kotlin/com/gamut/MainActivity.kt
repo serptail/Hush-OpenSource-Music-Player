@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -202,7 +203,9 @@ import com.gamut.settings.supportNudgeCorona
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
 import javax.inject.Inject
@@ -261,9 +264,25 @@ class MainActivity : FragmentActivity() {
         handleAudioIntent(intent)
     }
 
+    /**
+     * The adaptive background is a live shader. The system's snapshot of it for the recents list comes out as a broken
+     * frame, and the snapshot is taken as the app is leaving, too late for the UI to swap the background out. So while the
+     * adaptive background is on, the recents card shows the app's placeholder instead of a snapshot. With it off the UI is
+     * static and snapshots fine. Below Android 13 the background is drawn without the shader and the system default is kept.
+     */
+    private fun updateRecentsPreview(adaptive: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setRecentsScreenshotEnabled(!adaptive)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        lifecycleScope.launch {
+            appearanceStore.settings
+                .map { it.adaptive }
+                .distinctUntilChanged()
+                .collect(::updateRecentsPreview)
+        }
         if (savedInstanceState == null) handleAudioIntent(intent)
         telemetry.install()
         com.gamut.feature.playerui.components.WaveformSource

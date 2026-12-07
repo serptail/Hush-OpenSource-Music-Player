@@ -1,6 +1,8 @@
 package com.gamut.core.player
 
+import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Service
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -102,6 +104,7 @@ class GamutMediaSessionService : MediaLibraryService() {
             )
         }
         session = builder.build()
+        player.warmSession()
         scope.launch { observeButtons() }
         scope.launch { observeLibraryChanges() }
         scope.launch { preloadArtwork() }
@@ -431,7 +434,11 @@ class GamutMediaSessionService : MediaLibraryService() {
             }
 
         /**
-         * A play button with nothing loaded: a Bluetooth or car button after the app was killed, or the system's resume tile.
+         * A play button with nothing loaded: the notification, a Bluetooth or car button after the app was swiped away or
+         * killed, or the system's resume tile.
+         *
+         * The last session is put back first, so playback continues in the song and at the spot where the listener left,
+         * with the queue they had. Only when nothing was ever saved does it fall back to the library's recent songs.
          *
          * With [isForPlayback] false the system only wants to know what would play, to draw a notification, so the live queue
          * must stay untouched.
@@ -442,6 +449,14 @@ class GamutMediaSessionService : MediaLibraryService() {
             isForPlayback: Boolean,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> =
             future {
+                val remembered = if (isForPlayback) player.prepareResume() else player.resumeTarget()
+                if (remembered != null) {
+                    return@future MediaSession.MediaItemsWithStartPosition(
+                        listOf(songItem(remembered.track.isrc, remembered.track)),
+                        0,
+                        remembered.positionMs,
+                    )
+                }
                 val queue = browseTree.resumption()
                 if (queue == null || queue.tracks.isEmpty()) throw UnsupportedOperationException("nothing to resume")
                 val index = queue.startIndex.coerceIn(0, queue.tracks.lastIndex)
@@ -635,11 +650,21 @@ class GamutMediaSessionService : MediaLibraryService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = session?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+        // Remember where the listener was before anything is torn down, so a later play press can pick it up again.
+        player.saveSessionNow()
+        val sessionPlayer = session?.player
+        val playing = sessionPlayer != null && sessionPlayer.mediaItemCount > 0 && sessionPlayer.playWhenReady
+        // A song that is still being found keeps the service up too: it is about to play.
+        if (playing || player.keepForeground) return
+        // Nothing is playing: end the service and take its notification down with it. A notification left behind would
+        // have no player behind its buttons. If the system leaves one anyway, a play press on it restores the session.
+        stopForeground(Service.STOP_FOREGROUND_REMOVE)
+        getSystemService(NotificationManager::class.java)?.cancel(DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID)
+        stopSelf()
     }
 
     override fun onDestroy() {
+        player.saveSessionNow()
         player.onSessionPlayerChanged = null
         scope.cancel()
         session?.release()

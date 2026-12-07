@@ -92,6 +92,7 @@ class Media3MusicPlayer
         @ApplicationContext private val context: Context,
         private val settings: PlaybackSettings,
         private val network: NetworkMonitor,
+        private val sessionStore: PlaybackSessionStore,
     ) : MusicPlayer {
         private val httpFactory =
             DefaultHttpDataSource
@@ -648,6 +649,99 @@ class Media3MusicPlayer
         private var pendingResume: PendingResume? = null
         private var networkJob: Job? = null
 
+        // region resume and the remembered session
+
+        /** When playback last stopped, on the elapsed-realtime clock. 0 while it plays. */
+        private var pausedSinceMs = 0L
+        private var lastPositionSaveMs = 0L
+        private var sessionSaveJob: Job? = null
+
+        private fun pausedForMs(): Long = if (pausedSinceMs == 0L) 0L else SystemClock.elapsedRealtime() - pausedSinceMs
+
+        /** Where in the current song a reload should start: the live position if the engine has the song, else the last known one. */
+        private fun resumePositionMs(): Long =
+            currentPositionMs().takeIf { it >= 0L }
+                ?: when (val s = state.value) {
+                    is PlaybackState.Playing -> s.positionMs
+                    is PlaybackState.Paused -> s.positionMs
+                    else -> 0L
+                }
+
+        private fun engineHold(track: Track): EngineHold =
+            when {
+                player.currentMediaItem?.mediaId != track.isrc -> EngineHold.NONE
+                player.playbackState == Player.STATE_ENDED -> EngineHold.ENDED
+                player.playbackState == Player.STATE_IDLE -> EngineHold.NONE
+                else -> EngineHold.READY
+            }
+
+        /** Writes the queue shortly after it stops changing. Skipped while nothing has been chosen to play, so an empty start never overwrites a good session. */
+        private fun scheduleSessionSave() {
+            sessionSaveJob?.cancel()
+            sessionSaveJob =
+                scope.launch {
+                    delay(SESSION_SAVE_DEBOUNCE_MS)
+                    writeQueue()
+                }
+        }
+
+        private fun writeQueue() {
+            val queue = queueFlow.value
+            if (currentTrack == null || queue.tracks.isEmpty()) return
+            sessionStore.saveQueue(queue.tracks, queue.currentIndex, shuffle.value, repeat.value)
+        }
+
+        /** Saves how far into the song it is. Rate limited unless [force], because it is called as the position moves. */
+        private fun persistPosition(force: Boolean = false) {
+            val track = currentTrack ?: return
+            val now = SystemClock.elapsedRealtime()
+            if (!force && now - lastPositionSaveMs < POSITION_SAVE_INTERVAL_MS) return
+            lastPositionSaveMs = now
+            sessionStore.savePosition(track.isrc, resumePositionMs())
+        }
+
+        /** Writes the queue and the position right now. The service calls it when the app is swiped away or the service ends. */
+        internal fun saveSessionNow() {
+            if (currentTrack == null) return
+            sessionSaveJob?.cancel()
+            writeQueue()
+            persistPosition(force = true)
+        }
+
+        internal fun warmSession() = sessionStore.warm()
+
+        /** What a play press would start, without changing anything. Null when nothing is loaded and nothing was saved. */
+        internal fun resumeTarget(): ResumeTarget? {
+            currentTrack?.let { return ResumeTarget(it, resumePositionMs()) }
+            if (items.isNotEmpty()) return null
+            val saved = sessionStore.load() ?: return null
+            return saved.current?.let { ResumeTarget(it, saved.positionMs) }
+        }
+
+        /**
+         * Gets ready for a play press that arrives with nothing loaded: a notification or headset button after the system
+         * ended the process. Puts the saved queue back, paused at the saved spot, and [resume] starts it from there.
+         * A player that already has a song is left alone.
+         */
+        internal fun prepareResume(): ResumeTarget? {
+            currentTrack?.let { return ResumeTarget(it, resumePositionMs()) }
+            if (items.isNotEmpty()) return null
+            val saved = sessionStore.load() ?: return null
+            val track = saved.current ?: return null
+            items.addAll(saved.tracks)
+            order = saved.tracks.indices.toMutableList()
+            pos = saved.index
+            shuffle.value = saved.shuffle
+            repeat.value = saved.repeat
+            player.repeatMode = if (saved.repeat == RepeatMode.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            currentTrack = track
+            state.value = PlaybackState.Paused(saved.positionMs, track)
+            publishQueue()
+            return ResumeTarget(track, saved.positionMs)
+        }
+
+        // endregion
+
         private fun waitForNetwork(
             track: Track,
             positionMs: Long,
@@ -699,11 +793,13 @@ class Media3MusicPlayer
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         if (slot !== activeSlot) return
                         if (isPlaying) {
+                            pausedSinceMs = 0L
                             if (healthySinceMs == 0L) healthySinceMs = SystemClock.elapsedRealtime()
                             pendingResume = null
                             startPositionUpdates()
                             startCrossfadeWatcher()
                         } else {
+                            if (pausedSinceMs == 0L) pausedSinceMs = SystemClock.elapsedRealtime()
                             positionJob?.cancel()
                             crossfadeJob?.cancel()
                         }
@@ -723,6 +819,8 @@ class Media3MusicPlayer
                             }
                         if (isPlaying) transitioning = false
                         updateAwaiting()
+                        // Remember where it stopped, so a later play press after the process is gone starts from here.
+                        if (!isPlaying) persistPosition(force = true)
                     }
 
                     override fun onPlayWhenReadyChanged(
@@ -960,6 +1058,7 @@ class Media3MusicPlayer
 
         override fun pause() {
             pendingResume = null
+            if (pausedSinceMs == 0L) pausedSinceMs = SystemClock.elapsedRealtime()
             val resolving = loadJob?.isActive == true
             if (resolving) loadJob?.cancel()
             if (resolving || transitioning) {
@@ -971,18 +1070,61 @@ class Media3MusicPlayer
         }
 
         override fun resume() {
-            val track = currentTrack ?: return
             ensureSessionService()
+            val track =
+                currentTrack ?: run {
+                    // Nothing is loaded: the process was recreated by a notification or headset button. Bring the saved
+                    // session back, paused where it was, and start it from there.
+                    if (prepareResume() != null) resume()
+                    return
+                }
             val pending = pendingResume?.takeIf { it.isrc == track.isrc }
-            if (pending != null || state.value is PlaybackState.Error) {
+            val action =
+                ResumePolicy.decide(
+                    ResumeInput(
+                        startUnderway = transitioning && loadJob?.isActive == true && state.value is PlaybackState.Playing,
+                        needsRecovery = pending != null || state.value is PlaybackState.Error,
+                        loadedThisSong = loadedIsrc == track.isrc,
+                        casting = casting,
+                        engine = if (casting) EngineHold.READY else engineHold(track),
+                        pausedForMs = pausedForMs(),
+                    ),
+                )
+            when (action) {
+                ResumeAction.KEEP_STARTING -> {
+                    Unit
+                }
+
+                ResumeAction.PLAY -> {
+                    resumePlayer()
+                }
+
                 // The player stopped on an error or a lost connection, so play() alone would do nothing.
-                pendingResume = null
-                recoveries = 0
-                loadAtPos(pos, startPositionMs = pending?.positionMs ?: 0L, forceRefresh = true)
-            } else if (loadedIsrc == track.isrc) {
-                resumePlayer()
-            } else {
-                loadAtPos(pos)
+                ResumeAction.RECOVER -> {
+                    pendingResume = null
+                    recoveries = 0
+                    syncQueuePositionTo(track)
+                    loadAtPos(pos, startPositionMs = pending?.positionMs ?: 0L, forceRefresh = true)
+                }
+
+                ResumeAction.REFRESH_STREAM -> {
+                    recoveries = 0
+                    val at = resumePositionMs()
+                    syncQueuePositionTo(track)
+                    loadAtPos(pos, startPositionMs = at, forceRefresh = true)
+                }
+
+                ResumeAction.RESTART -> {
+                    recoveries = 0
+                    syncQueuePositionTo(track)
+                    loadAtPos(pos, startPositionMs = 0L)
+                }
+
+                ResumeAction.LOAD -> {
+                    val at = resumePositionMs()
+                    syncQueuePositionTo(track)
+                    loadAtPos(pos, startPositionMs = at)
+                }
             }
         }
 
@@ -1304,6 +1446,8 @@ class Media3MusicPlayer
         ) {
             currentTrack = track
             loadedIsrc = track.isrc
+            // A fresh stream: it is as young as it will ever be, so the stopped-for clock starts over.
+            pausedSinceMs = if (autoplay) 0L else SystemClock.elapsedRealtime()
             streamDuration.value = 0L
             if (!soft) {
                 transitioning = false
@@ -1955,6 +2099,7 @@ class Media3MusicPlayer
 
         private fun publishQueue() {
             queueFlow.value = QueueState(order.map { items[it] }, pos)
+            scheduleSessionSave()
         }
 
         private fun startPositionUpdates() {
@@ -1971,6 +2116,7 @@ class Media3MusicPlayer
                                 publishStreamDuration()
                             }
                             state.value = PlaybackState.Playing(outputPositionMs(), track)
+                            persistPosition()
                         }
                         delay(if (powerManager.isInteractive) 500L else 2_000L)
                     }
@@ -1978,6 +2124,8 @@ class Media3MusicPlayer
         }
 
         private companion object {
+            const val SESSION_SAVE_DEBOUNCE_MS = 500L
+            const val POSITION_SAVE_INTERVAL_MS = 10_000L
             const val MAX_LOCAL_COVER_BYTES = 400L * 1024
             const val RESTART_THRESHOLD_MS = 3_000L
             const val RESOLVE_START = 0.05f
