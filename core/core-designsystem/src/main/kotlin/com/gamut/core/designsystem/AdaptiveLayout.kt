@@ -24,3 +24,11 @@ fun adaptiveGutter(maxWidth: Dp = AdaptiveLayout.ContentMaxWidth): Dp {
 
 @Composable
 fun isWideLayout(): Boolean = LocalConfiguration.current.screenWidthDp.dp >= AdaptiveLayout.WideBreakpoint
+
+/**
+ * A wide window on a tablet, foldable or TV. A phone turned on its side is wide too ([isWideLayout]) but is still a
+ * phone: only 360dp tall, so the Discover and Library tabs keep their single-column layout and bottom bar there
+ * instead of the side rail and two-pane page meant for big screens.
+ */
+@Composable
+fun isLargeWideLayout(): Boolean = isWideLayout() && isLargeScreen()
