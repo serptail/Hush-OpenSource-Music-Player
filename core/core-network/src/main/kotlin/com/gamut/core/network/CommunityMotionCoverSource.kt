@@ -16,7 +16,7 @@ import javax.inject.Singleton
 
 /**
  * Looks a track up in the community motion cover index: loops that people matched to songs by hand, for releases
- * Apple and Tidal have none for. See `CommunityMotionCoverIndex.kt` for what the file holds and how a line is matched.
+ * Apple has none for. See `CommunityMotionCoverIndex.kt` for what the file holds and how a line is matched.
  *
  * The whole index is one small file, so it is fetched once and kept in memory; after that a lookup costs no
  * request. A refresh that fails keeps serving the entries already held. With nothing held it throws instead of

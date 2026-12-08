@@ -10,7 +10,7 @@ import kotlinx.serialization.json.contentOrNull
 /*
  * The community motion cover index: a hand-kept list of "this song has this loop", published as one JSON file.
  *
- * Apple and Tidal only have a loop where a label made one, which is a thin slice of anything older or smaller. A
+ * Apple only has a loop where a label made one, which is a thin slice of anything older or smaller. A
  * person matching a clip to a song fills some of that gap. Everything here is plain functions over parsed JSON so
  * it can be tested on the JVM; [CommunityMotionCoverSource] fetches the file and calls into this.
  */

@@ -492,7 +492,9 @@ fun PlayerScreen(
     val meshSeam = remember { MeshSeam() }
     val meshSeamLift = animateFloatAsState(if (lyricsPanelOpen) 0f else 1f, tween(400), label = "mesh-seam-lift")
 
-    CompositionLocalProvider(LocalCoverPalette provides CoverPalette.Neutral) {
+    // From the toggle until the first frame is on screen, or until the lookup comes back empty.
+    val videoLoading = videoOn && (videoSource.resolving.value || (heroStream != null && !videoShown))
+    CompositionLocalProvider(LocalCoverPalette provides CoverPalette.Neutral, LocalVideoLoading provides videoLoading) {
         AcrylicHost(
             Modifier
                 .fillMaxSize()

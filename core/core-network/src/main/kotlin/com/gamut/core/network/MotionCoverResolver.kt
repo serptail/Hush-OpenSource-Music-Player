@@ -31,9 +31,8 @@ interface MotionCoverSource {
  * Finds the looping video that belongs behind a track's still cover.
  *
  * Asks each source in turn and takes the first that has one. They cover different ground rather than being routes
- * to the same catalogue: Apple has the most and the best-shaped loops for current releases, Tidal has square loops
- * on a lot of older catalogue that Apple never made motion artwork for, and the community index is a hand-kept
- * list that fills in what neither has. A source that fails is skipped, not fatal.
+ * to the same catalogue: Apple has the most and the best-shaped loops for current releases, and the community index
+ * is a hand-kept list that fills in what Apple does not have. A source that fails is skipped, not fatal.
  *
  * Everything is best effort and the still cover is always underneath: switched off, no match, no network on a
  * metered connection, or a failure anywhere gives null, and the player keeps the still.
@@ -49,12 +48,11 @@ class MotionCoverResolver
         @ApplicationContext private val context: Context,
         private val prefs: MotionCoverPreferences,
         apple: AppleMotionCoverSource,
-        tidal: TidalMotionCoverSource,
         community: CommunityMotionCoverSource,
     ) : MotionCoverProvider {
         // Order matters: the first source that answers wins, and a later one is only paid for if the earlier
         // ones came up empty. The community index goes last: it is the least predictable and the only one kept by hand.
-        private val sources: List<MotionCoverSource> = listOf(apple, tidal, community)
+        private val sources: List<MotionCoverSource> = listOf(apple, community)
         private val cache = ConcurrentHashMap<String, Cached>()
 
         private data class Cached(
