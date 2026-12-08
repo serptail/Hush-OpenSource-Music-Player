@@ -80,6 +80,11 @@ interface MusicPlayer {
         playNext: Boolean = false,
     )
 
+    /** Appends [tracks] to the end of the queue in one step. */
+    fun addAllToQueue(tracks: List<Track>) {
+        tracks.forEach { addToQueue(it) }
+    }
+
     fun removeFromQueue(index: Int)
 
     /**

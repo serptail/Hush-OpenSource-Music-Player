@@ -1227,6 +1227,16 @@ class Media3MusicPlayer
             queueChanged()
         }
 
+        override fun addAllToQueue(tracks: List<Track>) {
+            if (tracks.isEmpty()) return
+            for (track in tracks) {
+                items.add(track)
+                order.add(items.lastIndex)
+            }
+            publishQueue()
+            queueChanged()
+        }
+
         override fun removeFromQueue(index: Int) {
             if (index !in order.indices || index == pos) return
             val itemIndex = order.removeAt(index)
