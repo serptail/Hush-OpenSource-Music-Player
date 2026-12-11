@@ -1,5 +1,24 @@
 package com.gamut.core.designsystem
 
+/**
+ * Snaps a wanted side length to one of a few buckets. Every screen asking for "about this big" then requests the same
+ * URL, so a cover fetched for a playlist row is a memory/disk cache hit in search and Discover, and the CDN sees few
+ * variants. Buckets cover 1x to 3x densities of the usual 44-120dp thumbnails.
+ */
+fun artBucket(px: Int): Int =
+    when {
+        px <= 160 -> 160
+        px <= 320 -> 320
+        px <= 640 -> 640
+        else -> 1000
+    }
+
+/** [squareArtUrl] at a bucketed size: use this for anything that is not a full-screen hero. */
+fun thumbArtUrl(
+    url: String?,
+    px: Int = 320,
+): String? = squareArtUrl(url, artBucket(px))
+
 fun squareArtUrl(
     url: String?,
     px: Int = 800,

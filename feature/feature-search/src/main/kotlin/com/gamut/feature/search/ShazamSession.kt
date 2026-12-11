@@ -71,6 +71,12 @@ class ShazamSession
             _state.value = ShazamState.Idle
         }
 
+        /** Shows an earlier result again, e.g. from its notification. Never interrupts a listen in progress. */
+        @Synchronized
+        fun restore(result: ShazamState) {
+            if (job?.isActive != true) _state.value = result
+        }
+
         fun permissionDenied() {
             _state.value = ShazamState.PermissionDenied
         }

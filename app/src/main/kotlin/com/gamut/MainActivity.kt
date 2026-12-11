@@ -218,6 +218,10 @@ private const val RESTORED_BANNER_MS = 3_000L
 
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
+    @Inject lateinit var shazamSession: com.gamut.feature.search.ShazamSession
+
+    @Inject lateinit var shazamHistory: com.gamut.feature.search.ShazamHistoryStore
+
     @Inject lateinit var player: MusicPlayer
 
     @Inject lateinit var connectivityNotice: com.gamut.core.player.ConnectivityNotice
@@ -246,6 +250,23 @@ class MainActivity : FragmentActivity() {
     private val restoredBanner = kotlinx.coroutines.flow.MutableStateFlow(false)
 
     /** Reads the file another app opened or shared with Gamut and queues it up for the UI to play. */
+    private fun handleShazamIntent(intent: Intent?) {
+        val kind = intent?.getStringExtra(ShazamListenService.EXTRA_RESULT) ?: return
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        val result =
+            when (kind) {
+                "Found" -> {
+                    val isrc = intent.getStringExtra(ShazamListenService.EXTRA_ISRC)
+                    shazamHistory.entries.value.firstOrNull { it.track.isrc == isrc }?.let { ShazamState.Found(it.track) }
+                }
+                "NotFound" -> ShazamState.NotFound
+                "PermissionDenied" -> ShazamState.PermissionDenied
+                "Failed" -> ShazamState.Failed(intent.getStringExtra(ShazamListenService.EXTRA_MESSAGE).orEmpty())
+                else -> null
+            }
+        result?.let(shazamSession::restore)
+    }
+
     private fun handleAudioIntent(intent: Intent?) {
         val uri = audioUriFrom(intent) ?: return
         // A launch from history replays the old intent; only a fresh one should start playback again.
@@ -263,6 +284,7 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleAudioIntent(intent)
+        handleShazamIntent(intent)
     }
 
     /**
@@ -284,7 +306,10 @@ class MainActivity : FragmentActivity() {
                 .distinctUntilChanged()
                 .collect(::updateRecentsPreview)
         }
-        if (savedInstanceState == null) handleAudioIntent(intent)
+        if (savedInstanceState == null) {
+            handleAudioIntent(intent)
+            handleShazamIntent(intent)
+        }
         telemetry.install()
         com.gamut.feature.playerui.components.WaveformSource
             .init(applicationContext)

@@ -67,8 +67,21 @@ internal fun CoverImage(
 @Composable
 internal fun flatCoverFill(): Color = ink(0.08f).compositeOver(LocalCoverPalette.current.base)
 
-internal fun Modifier.softCover(shape: androidx.compose.ui.graphics.Shape = RowArtShape): Modifier =
+/**
+ * Clipped cover with a hairline border. The elevation shadow is opt-in: a blurred shadow per row is a render-thread
+ * cost on every visible item of a fast-scrolling list and is barely visible at thumbnail size. Pass an [elevation]
+ * for hero artwork only.
+ */
+internal fun Modifier.softCover(
+    shape: androidx.compose.ui.graphics.Shape = RowArtShape,
+    elevation: androidx.compose.ui.unit.Dp = 0.dp,
+): Modifier =
     this
-        .shadow(4.dp, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
-        .clip(shape)
+        .then(
+            if (elevation > 0.dp) {
+                Modifier.shadow(elevation, shape, clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+            } else {
+                Modifier
+            },
+        ).clip(shape)
         .thumbnailBorder(shape)
