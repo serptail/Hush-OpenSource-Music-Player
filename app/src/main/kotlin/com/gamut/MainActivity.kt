@@ -242,6 +242,10 @@ class MainActivity : FragmentActivity() {
 
     @Inject lateinit var appearanceStore: AppearanceStore
 
+    // Injected here, not only in the composition, so a fresh install is recorded as up to date before onboarding runs.
+    @Suppress("unused")
+    @Inject lateinit var changelogStore: com.gamut.changelog.ChangelogStore
+
     @Inject lateinit var telemetry: TelemetryCollector
 
     @Inject lateinit var discoverRepository: DiscoverRepository
@@ -396,6 +400,8 @@ private fun GamutApp(
     val notifier = rememberNotifier()
     val supportVm = hiltViewModel<SupportViewModel>()
     val supportNudge by supportVm.store.nudge.collectAsState()
+    val changelogVm = hiltViewModel<com.gamut.changelog.ChangelogViewModel>()
+    val changelogPending by changelogVm.store.pending.collectAsState()
     val updateVm = hiltViewModel<com.gamut.update.AppUpdateViewModel>(viewModelStoreOwner = LocalContext.current as ComponentActivity)
     LaunchedEffect(downloadManager) {
         downloadManager.summaries.collect { s ->
@@ -1375,8 +1381,9 @@ private fun GamutApp(
                             }
                             val supportSafe =
                                 !showLoading && coldStartQuiet && !isPlayingNow && !playerOpen && !createOpen &&
-                                    shazamState is ShazamState.Idle && !showConnect
+                                    shazamState is ShazamState.Idle && !showConnect && changelogPending.isEmpty()
                             CoverTheme(palette) { SupportSheetHost(vm = supportVm, safeMoment = supportSafe) }
+                            com.gamut.changelog.ChangelogHost(ready = !showLoading && shazamState is ShazamState.Idle, vm = changelogVm)
                             CoverTheme(if (playerOpen || createOpen) neutralPalette else palette) { NoticeHost() }
                             if (showConnect) {
                                 CoverTheme(palette) {

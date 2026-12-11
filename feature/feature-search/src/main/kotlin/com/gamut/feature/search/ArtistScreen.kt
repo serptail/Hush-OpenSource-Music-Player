@@ -105,6 +105,7 @@ import com.gamut.core.designsystem.rememberArtistTap
 import com.gamut.core.designsystem.shimmer
 import com.gamut.core.designsystem.splitArtists
 import com.gamut.core.designsystem.squareArtUrl
+import com.gamut.core.designsystem.thumbArtUrl
 import com.gamut.core.designsystem.thumbnailBorder
 import com.gamut.core.model.Track
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -779,13 +780,10 @@ private fun SimilarArtistCard(
         Modifier.width(96.dp).pressScale(onClick = { onClick(artist.title) }, scaleDown = 0.96f),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        SubcomposeAsyncImage(
-            model = artist.imageUrl,
-            contentDescription = artist.title,
+        ListArt(
+            url = remember(artist.imageUrl) { thumbArtUrl(artist.imageUrl, 320) },
+            description = artist.title,
             modifier = Modifier.size(96.dp).clip(CircleShape).thumbnailBorder(CircleShape),
-            contentScale = ContentScale.Crop,
-            loading = { ArtistPlaceholder() },
-            error = { ArtistPlaceholder() },
         )
         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -804,13 +802,10 @@ private fun SimilarArtistCard(
 @Composable
 private fun AlbumLine(album: DiscoverItem) {
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        SubcomposeAsyncImage(
-            model = album.imageUrl,
-            contentDescription = album.title,
-            modifier = Modifier.size(64.dp).shadow(3.dp, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp)).thumbnailBorder(RoundedCornerShape(10.dp)),
-            contentScale = ContentScale.Crop,
-            loading = { ArtistPlaceholder() },
-            error = { ArtistPlaceholder() },
+        ListArt(
+            url = remember(album.imageUrl) { thumbArtUrl(album.imageUrl, 160) },
+            description = album.title,
+            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).thumbnailBorder(RoundedCornerShape(10.dp)),
         )
         Column(Modifier.padding(horizontal = 14.dp)) {
             Text(album.title, color = ink(), style = MaterialTheme.typography.titleMedium)
@@ -1533,6 +1528,28 @@ private fun BigAlbumCover(
 @Composable
 private fun ArtistPlaceholder() {
     ArtPlaceholder()
+}
+
+/**
+ * Thumbnail for list items. The placeholder sits under a plain [AsyncImage], so a row costs one composition pass:
+ * [SubcomposeAsyncImage] runs a separate subcomposition per image, which is what made fast flings through long lists
+ * of artists and albums hitch. While loading, and when loading fails, the placeholder simply stays visible.
+ */
+@Composable
+private fun ListArt(
+    url: String?,
+    description: String?,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier) {
+        ArtistPlaceholder()
+        AsyncImage(
+            model = url?.takeIf { it.isNotBlank() },
+            contentDescription = description,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
