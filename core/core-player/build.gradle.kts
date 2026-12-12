@@ -18,6 +18,11 @@ android {
             version = "3.22.1"
         }
     }
+    testOptions {
+        // JVM unit tests run against a stubbed android.jar whose methods throw "not mocked". BitPerfectAudioSink logs
+        // through android.util.Log, so without this every test that opens the sink fails with a RuntimeException.
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {

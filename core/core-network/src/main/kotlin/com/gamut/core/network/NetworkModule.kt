@@ -9,6 +9,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.serialization.json.Json
 import okhttp3.Cache
+import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -169,17 +170,48 @@ object NetworkModule {
         .addConverterFactory(json.asConverterFactory(contentType))
         .build()
 
-    private fun baseClient() =
+    // One root client. Every client below is derived from it with newBuilder(), which shares its connection pool and
+    // dispatcher, instead of each of the nine clients owning its own idle sockets and thread pool.
+    private val rootClient: OkHttpClient by lazy {
         OkHttpClient
             .Builder()
             .apply {
                 connectTimeout(8, TimeUnit.SECONDS)
                 readTimeout(15, TimeUnit.SECONDS)
                 writeTimeout(15, TimeUnit.SECONDS)
+                // The app talks to ~8 distinct hosts; OkHttp's default pool keeps only 5 idle sockets, which a single
+                // shared pool would exhaust, so size it for the hosts rather than for one client.
+                connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
                 if (com.gamut.core.network.BuildConfig.DEBUG) {
                     addInterceptor(HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BASIC })
                 }
             }.build()
+    }
+
+    private fun baseClient(): OkHttpClient = rootClient
+}
+
+/**
+ * Sleeps for [totalMs] in short steps so a cancelled call stops waiting, and turns an interrupt into an
+ * [java.io.InterruptedIOException] (an IOException OkHttp and callers already handle) instead of letting a raw
+ * InterruptedException escape the interceptor chain.
+ */
+private fun Interceptor.Chain.sleepInterruptibly(
+    totalMs: Long,
+    what: String,
+) {
+    var remaining = totalMs
+    while (remaining > 0) {
+        if (call().isCanceled()) throw java.io.IOException("Canceled")
+        val step = minOf(remaining, 100L)
+        try {
+            Thread.sleep(step)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw java.io.InterruptedIOException("Interrupted while $what")
+        }
+        remaining -= step
+    }
 }
 
 private const val CATALOG_TTL_SECONDS = 3_600
@@ -229,7 +261,7 @@ private object DeezerRateLimitInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val waitMs =
             synchronized(lock) {
-                val now = System.currentTimeMillis()
+                val now = System.nanoTime() / 1_000_000L // monotonic: a wall-clock change must not stall requests
                 while (slots.isNotEmpty() && slots.first() <= now - WINDOW_MS) slots.removeFirst()
                 var slot = now
                 if (slots.isNotEmpty()) slot = maxOf(slot, slots.last())
@@ -237,32 +269,27 @@ private object DeezerRateLimitInterceptor : Interceptor {
                 slots.addLast(slot)
                 slot - now
             }
-        var remaining = waitMs
-        while (remaining > 0) {
-            if (chain.call().isCanceled()) throw java.io.IOException("Canceled")
-            val step = minOf(remaining, 100L)
-            try {
-                Thread.sleep(step)
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw java.io.IOException("Interrupted while waiting for the Deezer rate limit")
-            }
-            remaining -= step
-        }
+        chain.sleepInterruptibly(waitMs, "waiting for the Deezer rate limit")
         return chain.proceed(chain.request())
     }
 }
 
 private object MusicBrainzRateLimitInterceptor : Interceptor {
+    private const val MIN_GAP_NANOS = 1_000_000_000L
     private val lock = Any()
-    private var lastRequestAtMs = 0L
+    private var nextSlotNanos = System.nanoTime()
 
     override fun intercept(chain: Interceptor.Chain): Response {
-        synchronized(lock) {
-            val waitMs = 1_000L - (System.currentTimeMillis() - lastRequestAtMs)
-            if (waitMs > 0) Thread.sleep(waitMs)
-            lastRequestAtMs = System.currentTimeMillis()
-        }
+        // Reserve a slot under the lock, then wait outside it: a waiting (or cancelled) call no longer blocks every
+        // other thread from even queueing, and the spacing between requests is still at least one second.
+        val waitMs =
+            synchronized(lock) {
+                val now = System.nanoTime()
+                val slot = if (now - nextSlotNanos >= 0) now else nextSlotNanos
+                nextSlotNanos = slot + MIN_GAP_NANOS
+                (slot - now + 999_999L) / 1_000_000L // round up so the gap is never under a second
+            }
+        chain.sleepInterruptibly(waitMs, "waiting for the MusicBrainz rate limit")
         return chain.proceed(chain.request())
     }
 }
@@ -271,21 +298,21 @@ private class BackoffInterceptor(
     private val maxAttempts: Int = 3,
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
-        var lastResponse: Response? = null
-        var lastError: java.io.IOException? = null
         repeat(maxAttempts) { attempt ->
-            lastResponse?.close()
+            val isLast = attempt == maxAttempts - 1
             try {
-                lastResponse = chain.proceed(chain.request())
-                lastError = null
-                if (lastResponse!!.isSuccessful || lastResponse!!.code < 500) return lastResponse!!
+                val response = chain.proceed(chain.request())
+                // The final attempt hands back whatever it got (a 5xx included) so the caller sees the real status.
+                if (response.isSuccessful || response.code < 500 || isLast) return response
+                response.close()
             } catch (error: java.io.IOException) {
-                lastError = error
+                // Previously a 5xx followed by an IOException returned the already-closed 5xx response, which blew up
+                // later with "closed" on first read. The failure that actually ended the retries is now what surfaces.
+                if (isLast) throw error
             }
-            if (attempt < maxAttempts - 1) Thread.sleep(150L * (1L shl attempt))
+            chain.sleepInterruptibly(150L * (1L shl attempt), "backing off")
         }
-        lastResponse?.let { return it }
-        throw lastError ?: java.io.IOException("Request failed after $maxAttempts attempts")
+        throw java.io.IOException("Request failed after $maxAttempts attempts")
     }
 }
 

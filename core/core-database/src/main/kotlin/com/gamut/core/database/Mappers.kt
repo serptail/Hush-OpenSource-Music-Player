@@ -35,7 +35,14 @@ fun Track.toEntity() =
     )
 
 fun ResolvedSourceEntity.toDomain() =
-    ResolvedSource(isrc, youtubeVideoId, ResolutionMethod.valueOf(resolutionMethod), confidenceScore, verifiedCount)
+    ResolvedSource(
+        isrc,
+        youtubeVideoId,
+        // An unknown value (a renamed enum, or a database written by a newer build) must not crash the whole read.
+        runCatching { ResolutionMethod.valueOf(resolutionMethod) }.getOrDefault(ResolutionMethod.HARD_FILTER),
+        confidenceScore,
+        verifiedCount,
+    )
 
 fun ResolvedSource.toEntity() = ResolvedSourceEntity(isrc, youtubeVideoId, resolutionMethod.name, confidenceScore, verifiedCount)
 

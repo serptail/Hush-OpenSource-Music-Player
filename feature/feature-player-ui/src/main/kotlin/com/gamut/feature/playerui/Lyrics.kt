@@ -277,7 +277,7 @@ object LyricsRepository {
 
     internal fun primaryArtist(artist: String) = artist.split(artistSplit).firstOrNull { it.isNotBlank() }?.trim() ?: artist
 
-    private fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+    private fun norm(s: String) = s.lowercase().replace(NON_LETTER_DIGIT_RUN, " ").trim()
 
     private fun looksLike(
         o: JSONObject,
@@ -425,7 +425,14 @@ object LyricsRepository {
                 throw e
             } catch (e: IOException) {
                 last = e
-                if (attempt < 2) Thread.sleep(500L * (attempt + 1))
+                if (attempt < 2) {
+                    try {
+                        Thread.sleep(500L * (attempt + 1))
+                    } catch (interrupted: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw java.io.InterruptedIOException("Interrupted while retrying the lyrics request")
+                    }
+                }
             }
         }
         throw last ?: IOException("request failed")
@@ -920,3 +927,5 @@ internal fun activeLineIndex(
     }
     return answer
 }
+
+private val NON_LETTER_DIGIT_RUN = Regex("[^\\p{L}\\p{N}]+")
